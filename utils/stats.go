@@ -27,7 +27,7 @@ var (
 
 // StatManager handles collecting and saving statistics
 type StatManager struct {
-	stats     *sync.Map     // Thread-safe map for path stats
+	stats     sync.Map      // Thread-safe map for path stats
 	pathCount atomic.Int64  // Number of unique paths being tracked
 	client    *redis.Client // Redis client for persistence
 	saveMutex sync.Mutex    // Mutex for thread-safe saves
@@ -36,7 +36,6 @@ type StatManager struct {
 // NewStatsManager creates a new stats manager
 func NewStatsManager(client *redis.Client) *StatManager {
 	sm := &StatManager{
-		stats:  &sync.Map{},
 		client: client,
 	}
 
