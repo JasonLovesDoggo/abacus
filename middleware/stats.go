@@ -3,7 +3,6 @@ package middleware
 import (
 	"log"
 	"strings"
-	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 	"pkg.jsn.cam/abacus/utils"
@@ -32,7 +31,6 @@ func Stats() gin.HandlerFunc {
 			return
 		}
 
-		atomic.AddInt64(&utils.Total, 1)
 		utils.StatsManager.RecordStat(path, 1)
 
 		c.Next()
