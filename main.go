@@ -22,7 +22,6 @@ import (
 	"pkg.jsn.cam/abacus/middleware"
 
 	"github.com/getsentry/sentry-go"
-	sentrygin "github.com/getsentry/sentry-go/gin"
 	"github.com/gin-contrib/cors"
 
 	"pkg.jsn.cam/abacus/utils"
@@ -224,7 +223,6 @@ func CreateRouter() *gin.Engine {
 	gin.DefaultErrorWriter = asyncOut
 
 	r := gin.Default()
-	r.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
 
 	if gin.Mode() == gin.DebugMode {
 		// In debug, expose pprof on the main router for convenience.
@@ -242,6 +240,9 @@ func CreateRouter() *gin.Engine {
 
 	r.Use(cors.New(corsConfig))
 	r.Use(gin.Recovery()) // recover from panics and returns a 500 error
+	// Inside Recovery, so it sees handler panics before Recovery swallows
+	// them. It reports to Sentry and re-panics; Recovery writes the 500.
+	r.Use(middleware.SentryRecover())
 	// Prometheus must run AFTER Recovery so it sees the post-recovery 500
 	// status, and BEFORE Stats/RateLimit/handlers so it measures the full
 	// request time including those middlewares.
