@@ -31,12 +31,17 @@ type StatManager struct {
 	pathCount atomic.Int64  // Number of unique paths being tracked
 	client    *redis.Client // Redis client for persistence
 	saveMutex sync.Mutex    // Mutex for thread-safe saves
+	// saveReq wakes periodicSave for an early save. It holds at most one
+	// pending request, so a burst of requests causes one extra save, not one
+	// goroutine per request.
+	saveReq chan struct{}
 }
 
 // NewStatsManager creates a new stats manager
 func NewStatsManager(client *redis.Client) *StatManager {
 	sm := &StatManager{
-		client: client,
+		client:  client,
+		saveReq: make(chan struct{}, 1),
 	}
 
 	// Start background save timer
@@ -74,11 +79,21 @@ func (sm *StatManager) RecordStat(path string, count int64) {
 
 	// Save if total exceeds threshold
 	if atomic.LoadInt64(&Total) > saveThreshold {
-		go sm.saveStats(false)
+		sm.requestSave()
 	}
 }
 
-// periodicSave saves stats every 30 seconds
+// requestSave asks periodicSave to save soon. It never blocks: if a request is
+// already pending, the pending save will pick up these counts too.
+func (sm *StatManager) requestSave() {
+	select {
+	case sm.saveReq <- struct{}{}:
+	default:
+	}
+}
+
+// periodicSave saves stats every 30 seconds, or sooner when requestSave asks.
+// All non-shutdown saves run on this one goroutine.
 func (sm *StatManager) periodicSave() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -86,6 +101,8 @@ func (sm *StatManager) periodicSave() {
 	for {
 		select {
 		case <-ticker.C:
+			sm.saveStats(false)
+		case <-sm.saveReq:
 			sm.saveStats(false)
 		case _, ok := <-ServerClose:
 			if !ok {
@@ -193,7 +210,7 @@ func (sm *StatManager) logStats() {
 	if snapshot.Total >= saveThreshold {
 		log.Printf("Total count high (%d/%d). Triggering save operation.",
 			snapshot.Total, saveThreshold)
-		go sm.saveStats(true)
+		sm.requestSave()
 	}
 }
 
