@@ -343,7 +343,7 @@ func main() {
 	startPprofServer(ctx)
 
 	r := CreateRouter()
-	srv := newAppServer(":"+getEnv("PORT", "8080"), r)
+	srv := newHTTPServer(":"+getEnv("PORT", "8080"), r)
 	fmt.Println("Listening on port " + getEnv("PORT", "8080"))
 
 	go func() {
@@ -393,11 +393,11 @@ func main() {
 	log.Println("Server exiting")
 }
 
-// newAppServer builds the public HTTP server. It speaks HTTP/1.1 and HTTP/2
+// newHTTPServer builds the public server. It speaks HTTP/1.1 and HTTP/2
 // cleartext with prior knowledge (h2c). With h2_backend = true in fly.toml,
 // Fly's proxy sends requests over a few long-lived HTTP/2 connections instead
 // of opening a new TCP connection to the app for every request.
-func newAppServer(addr string, handler http.Handler) *http.Server {
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true) // Fly health checks and local curl
 	protocols.SetUnencryptedHTTP2(true)

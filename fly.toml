@@ -30,7 +30,7 @@ type = "requests"
 soft_limit = 200
 hard_limit = 500
 
-# The app serves h2c (see newAppServer), so the proxy can multiplex requests
+# The app serves h2c (see newHTTPServer), so the proxy can multiplex requests
 # over a few HTTP/2 connections.
 [http_service.http_options]
 h2_backend = true

@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The app server must answer both HTTP/1.1 (Fly health checks) and h2c with
+// The public server must answer both HTTP/1.1 (Fly health checks) and h2c with
 // prior knowledge (Fly proxy with h2_backend = true), and streaming responses
 // must still flush over h2c (SSE /stream).
-func TestAppServerSpeaksHTTP1AndH2C(t *testing.T) {
+func TestHTTPServerSpeaksHTTP1AndH2C(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/proto", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, r.Proto)
@@ -30,7 +30,7 @@ func TestAppServerSpeaksHTTP1AndH2C(t *testing.T) {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	srv := newAppServer(ln.Addr().String(), mux)
+	srv := newHTTPServer(ln.Addr().String(), mux)
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	base := "http://" + ln.Addr().String()
