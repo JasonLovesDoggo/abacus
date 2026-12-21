@@ -209,11 +209,12 @@ func (c *GetCache) sweep() {
 	}
 }
 
-// RedisGetThrough is a convenience wrapper that calls Client.Get and adapts
-// the result to Fetch's fill signature. Returns (value, notFound, error).
-// Used by GetView and GetShieldView to keep the cache wiring in one place.
+// RedisGetThrough reads key with GETEX, which also pushes its TTL back out to
+// BaseTTLPeriod in the same command, so counters that are still being read
+// never expire. Requires Redis >= 6.2. Adapts the result to Fetch's fill
+// signature: (value, notFound, error). Used by GetView and GetShieldView.
 func RedisGetThrough(ctx context.Context, client *redis.Client, key string) (string, bool, error) {
-	v, err := client.Get(ctx, key).Result()
+	v, err := client.GetEx(ctx, key, BaseTTLPeriod).Result()
 	if errors.Is(err, redis.Nil) {
 		return "", true, nil
 	}

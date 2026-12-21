@@ -144,8 +144,9 @@ func HitView(c *gin.Context) {
 	if dbKey == "" { // error is handled in CreateKey
 		return
 	}
-	// Get data from Redis
-	val, err := Client.Incr(context.Background(), dbKey).Result()
+	// INCR and TTL refresh in one command.
+	val, err := utils.IncrWithTTL.Run(context.Background(), Client,
+		[]string{dbKey}, int(utils.BaseTTLPeriod.Seconds())).Int64()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
 		return
@@ -156,13 +157,8 @@ func HitView(c *gin.Context) {
 			MaxInt), "message": "If you are seeing this error and have a legitimate use case, please contact me @ abacus@jasoncameron.dev"})
 		return
 	}
-	go func() {
-		utils.SetStream(dbKey, int(val)) // #nosec G115 -- This is safe as we perform a check (
-		// see above) to ensure val is within the range of an int.
-		if utils.ExpireGate.ShouldRefresh(dbKey) {
-			Client.Expire(context.Background(), dbKey, utils.BaseTTLPeriod)
-		}
-	}()
+	// #nosec G115 -- val is checked against math.MaxInt above.
+	utils.SetStream(dbKey, int(val)) // non-blocking send
 	if c.Query("callback") != "" {
 		c.JSONP(http.StatusOK, gin.H{"value": val})
 
@@ -182,8 +178,9 @@ func HitShieldView(c *gin.Context) {
 	if dbKey == "" { // error is handled in CreateKey
 		return
 	}
-	// Get data from Redis
-	val, err := Client.Incr(context.Background(), dbKey).Result()
+	// INCR and TTL refresh in one command.
+	val, err := utils.IncrWithTTL.Run(context.Background(), Client,
+		[]string{dbKey}, int(utils.BaseTTLPeriod.Seconds())).Int64()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
 		return
@@ -194,13 +191,8 @@ func HitShieldView(c *gin.Context) {
 			MaxInt), "message": "If you are seeing this error and have a legitimate use case, please contact me @ abacus@jasoncameron.dev"})
 		return
 	}
-	go func() {
-		utils.SetStream(dbKey, int(val)) // #nosec G115 -- This is safe as we perform a check (
-		// see above) to ensure val is within the range of an int.
-		if utils.ExpireGate.ShouldRefresh(dbKey) {
-			Client.Expire(context.Background(), dbKey, utils.BaseTTLPeriod)
-		}
-	}()
+	// #nosec G115 -- val is checked against math.MaxInt above.
+	utils.SetStream(dbKey, int(val)) // non-blocking send
 
 	badgeSVG, err := utils.GenerateBadge(c, val)
 	if err != nil {
@@ -246,13 +238,6 @@ func GetView(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"value": intval})
 
 	}
-	// Fire the TTL refresh AFTER the response has been written. The coalescer
-	// suppresses ~99% of these so most cache hits incur zero Redis traffic.
-	go func() {
-		if utils.ExpireGate.ShouldRefresh(dbKey) {
-			Client.Expire(context.Background(), dbKey, utils.BaseTTLPeriod)
-		}
-	}()
 }
 
 func GetShieldView(c *gin.Context) {
@@ -290,14 +275,6 @@ func GetShieldView(c *gin.Context) {
 	}
 	c.Header("Content-Type", "image/svg+xml")
 	c.Data(http.StatusOK, "image/svg+xml", badgeSVG)
-
-	// TTL refresh AFTER the response has been written. Coalescer suppresses
-	// ~99% so most cache hits incur zero Redis traffic.
-	go func() {
-		if utils.ExpireGate.ShouldRefresh(dbKey) {
-			Client.Expire(context.Background(), dbKey, utils.BaseTTLPeriod)
-		}
-	}()
 }
 
 func CreateRandomView(c *gin.Context) {
