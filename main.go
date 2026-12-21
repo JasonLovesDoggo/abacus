@@ -24,7 +24,6 @@ import (
 	"github.com/getsentry/sentry-go"
 	sentrygin "github.com/getsentry/sentry-go/gin"
 	"github.com/gin-contrib/cors"
-	analytics "github.com/tom-draper/api-analytics/analytics/go/gin"
 
 	"pkg.jsn.cam/abacus/utils"
 
@@ -247,10 +246,6 @@ func CreateRouter() *gin.Engine {
 	// status, and BEFORE Stats/RateLimit/handlers so it measures the full
 	// request time including those middlewares.
 	r.Use(middleware.Prometheus())
-	if os.Getenv("API_ANALYTICS_ENABLED") == "true" {
-		r.Use(analytics.Analytics(os.Getenv("API_ANALYTICS_KEY"))) // Add middleware
-		log.Println("Analytics enabled")
-	}
 	route := r.Group("")
 	route.Use(middleware.Stats())
 	if os.Getenv("RATE_LIMIT_ENABLED") == "true" {
