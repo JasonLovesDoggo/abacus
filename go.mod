@@ -7,7 +7,6 @@ require (
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/anandvarma/namegen v1.1.1
 	github.com/getsentry/sentry-go v0.46.2
-	github.com/getsentry/sentry-go/gin v0.46.2
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-gonic/gin v1.12.0
 	github.com/goccy/go-json v0.10.6
