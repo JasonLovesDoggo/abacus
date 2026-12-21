@@ -116,10 +116,6 @@ github.com/stretchr/testify v1.8.4/go.mod h1:sz/lmYIOXD/1dqDmKjjqLyZ2RngseejIcXl
 github.com/stretchr/testify v1.10.0/go.mod h1:r2ic/lqez/lEtzL7wO/rwa5dbSLXVDPFyf8C91i36aY=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/tom-draper/api-analytics/analytics/go/core v0.1.0 h1:TNW654AOXkOH+UZikTDPYhDgX7UcI8Pax2mIElPvR6c=
-github.com/tom-draper/api-analytics/analytics/go/core v0.1.0/go.mod h1:nZPBRonbSmXGq/EMoLzZpdBdOT2uM/kXXGIqgcpw5wM=
-github.com/tom-draper/api-analytics/analytics/go/gin v0.1.0 h1:HvyN/iaDNDGjo/01qSeLtr9oysDhBoO0TzRalgvqy+E=
-github.com/tom-draper/api-analytics/analytics/go/gin v0.1.0/go.mod h1:cNt3cBsKXoVrumhnsvXI+ldT/Vnq+2cEej4FWceOK0g=
 github.com/twitchyliquid64/golang-asm v0.15.1 h1:SU5vSMR7hnwNxj24w34ZyCi/FmDZTkS4MhqMhdFk5YI=
 github.com/twitchyliquid64/golang-asm v0.15.1/go.mod h1:a1lVb/DtPvCB8fslRZhAngC2+aY1QWCk3Cedj/Gdt08=
 github.com/ugorji/go/codec v1.3.1 h1:waO7eEiFDwidsBN6agj1vJQ4AG7lh2yqXyOXqhgQuyY=
