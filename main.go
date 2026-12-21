@@ -343,9 +343,20 @@ func main() {
 	startPprofServer(ctx)
 
 	r := CreateRouter()
+	// HTTP/1.1 plus HTTP/2 cleartext with prior knowledge (h2c). With
+	// h2_backend = true in fly.toml, Fly's proxy sends requests over a few
+	// long-lived HTTP/2 connections instead of opening a new TCP connection to
+	// the app for every request. HTTP/1.1 stays on for Fly health checks.
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 	srv := &http.Server{
-		Addr:    ":" + getEnv("PORT", "8080"),
-		Handler: r,
+		Addr:      ":" + getEnv("PORT", "8080"),
+		Handler:   r,
+		Protocols: &protocols,
+		// Each SSE subscriber holds a stream open, so leave plenty of room
+		// above them on a shared proxy connection.
+		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
 	}
 	fmt.Println("Listening on port " + getEnv("PORT", "8080"))
 

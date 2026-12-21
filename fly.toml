@@ -21,6 +21,20 @@ processes = ["app"]
 port = 9091
 path = "/metrics"
 
+# Without a concurrency block Fly defaults to type = "connections", which
+# opens a new TCP connection to the app for every request (~160/s here).
+# "requests" lets the proxy pool and reuse connections. The limits count
+# concurrent requests per machine, and each SSE subscriber holds one (~25-35).
+[http_service.concurrency]
+type = "requests"
+soft_limit = 200
+hard_limit = 500
+
+# The app serves h2c (see the http.Server in main.go), so the proxy can multiplex requests
+# over a few HTTP/2 connections.
+[http_service.http_options]
+h2_backend = true
+
 [[http_service.checks]]
 grace_period = "10s"
 interval = "30s"
