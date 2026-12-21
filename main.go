@@ -322,16 +322,6 @@ func main() {
 	if RateLimitClient != nil {
 		RateLimitClient.AddHook(utils.RedisTimingHook{Pool: "ratelimit"})
 	}
-	// Coalesce EXPIRE calls — TTL is 6 months, refreshing more than once an
-	// hour per key is wasted bandwidth. Tunable via env for the cautious.
-	gateIntervalRaw := getEnv("EXPIRE_COALESCE_INTERVAL", "1h")
-	gateInterval, err := time.ParseDuration(gateIntervalRaw)
-	if err != nil {
-		log.Printf("warn: EXPIRE_COALESCE_INTERVAL=%q is not a valid duration (%v); defaulting to 1h", gateIntervalRaw, err)
-		gateInterval = time.Hour
-	}
-	utils.InitExpireGate(gateInterval, 1_000_000)
-
 	// In-process micro-cache for /get. TTL of 250ms bounds staleness to a
 	// quarter second — invisible for counter semantics — while collapsing
 	// the hot-key concurrent reads into one Redis call. TTL<=0 disables.

@@ -636,3 +636,65 @@ func TestStreamValueView(t *testing.T) {
 		}
 	})
 }
+
+// TTL refresh: /hit and /get push a key's TTL back out to BaseTTLPeriod in
+// the same Redis command (Lua INCR+EXPIRE, and GETEX), so active counters
+// never expire and no in-process bookkeeping is needed.
+func TestTTLRefresh(t *testing.T) {
+	r := setupTestRouter()
+	ctx := context.Background()
+	near := func(t *testing.T, key string) {
+		t.Helper()
+		ttl, err := Client.TTL(ctx, key).Result()
+		assert.NoError(t, err)
+		assert.InDelta(t, utils.BaseTTLPeriod.Seconds(), ttl.Seconds(), 60, "TTL should be reset to BaseTTLPeriod")
+	}
+	serve := func(method, path string) int {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(method, path, nil)
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	t.Run("hit on a new key sets the TTL", func(t *testing.T) {
+		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_hit_new"))
+		near(t, "K:test:ttl_hit_new")
+	})
+
+	t.Run("hit refreshes a nearly expired key", func(t *testing.T) {
+		serve("POST", "/create/test/ttl_hit_old")
+		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_hit_old", time.Minute).Err())
+		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_hit_old"))
+		near(t, "K:test:ttl_hit_old")
+	})
+
+	t.Run("hit shield refreshes a nearly expired key", func(t *testing.T) {
+		serve("POST", "/create/test/ttl_shield_old")
+		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_shield_old", time.Minute).Err())
+		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_shield_old/shield"))
+		near(t, "K:test:ttl_shield_old")
+	})
+
+	t.Run("get refreshes a nearly expired key", func(t *testing.T) {
+		serve("POST", "/create/test/ttl_get_old")
+		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_get_old", time.Minute).Err())
+		assert.Equal(t, http.StatusOK, serve("GET", "/get/test/ttl_get_old"))
+		near(t, "K:test:ttl_get_old")
+	})
+
+	t.Run("every request refreshes, not once per hour", func(t *testing.T) {
+		// The old in-process EXPIRE coalescer skipped keys it had refreshed in
+		// the last hour; now the refresh rides along with every Redis call.
+		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_repeat"))
+		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_repeat", time.Minute).Err())
+		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_repeat"))
+		near(t, "K:test:ttl_repeat")
+	})
+
+	t.Run("get on a missing key does not create it", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, serve("GET", "/get/test/ttl_missing"))
+		n, err := Client.Exists(ctx, "K:test:ttl_missing").Result()
+		assert.NoError(t, err)
+		assert.Equal(t, int64(0), n)
+	})
+}
