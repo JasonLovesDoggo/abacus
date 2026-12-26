@@ -262,27 +262,24 @@
             for="domain">with your site's <b>domain</b></label>.</pre>
     <h4>Using JSONP</h4>
     <div class="highlight html">&lt;script&gt;
-        function cb(response) {
-        document.getElementById('visits').innerText = response.value;
-        }
-        &lt;/script&gt;
-        &lt;script async src="https://abacus.jasoncameron.dev/hit/mysite.com/visits?callback=cb">&lt;/script&gt;
-    </div>
+function cb(response) {
+    document.getElementById('visits').innerText = response.value;
+}
+&lt;/script&gt;
+&lt;script async src="https://abacus.jasoncameron.dev/hit/mysite.com/visits?callback=cb">&lt;/script&gt;</div>
     <h4>Using XHR</h4>
-    <div class="highlight js"> var xhr = new XMLHttpRequest();
-        xhr.open("GET", "https://abacus.jasoncameron.dev/hit/<code class="mysite">mysite.com</code>/visits");
-        xhr.responseType = "json";
-        xhr.onload = function() {
-        document.getElementById('visits').innerText = this.response.value;
-        }
-        xhr.send();
-    </div>
+    <div class="highlight js">var xhr = new XMLHttpRequest();
+xhr.open("GET", "https://abacus.jasoncameron.dev/hit/<code class="mysite">mysite.com</code>/visits");
+xhr.responseType = "json";
+xhr.onload = function() {
+    document.getElementById('visits').innerText = this.response.value;
+}
+xhr.send();</div>
     <h4>Using jQuery</h4>
     <div class="highlight js">$.getJSON("https://abacus.jasoncameron.dev/hit/<code class="mysite">mysite.com</code>/visits",
-        function(response) {
+    function(response) {
         $("#visits").text(response.value);
-        });
-    </div>
+    });</div>
     <h3>Multiple pages</h3>
     <p>If you want to have a counter for each individual page you can replace <code>visits</code> with a unique
         identifier for each page, i.e. <code>index</code>, <code>contact</code>, <code>item-1234</code>. Check <a
@@ -303,18 +300,17 @@
     <h3>Counting events</h3>
     <p>You can use the API to count any kind of stuff, let’s say:</p>
     <div class="highlight html">&lt;button onclick="clicked()"&gt;Press Me!&lt;/button&gt;
-        &lt;script&gt;
-        function clicked() {
-        let xhr = new XMLHttpRequest();
-        xhr.open("GET", "https://abacus.jasoncameron.dev/hit/<code class="mysite">mysite.com</code>/awesomeclick");
-        xhr.responseType = "json";
-        xhr.onload = function() {
+&lt;script&gt;
+function clicked() {
+    let xhr = new XMLHttpRequest();
+    xhr.open("GET", "https://abacus.jasoncameron.dev/hit/<code class="mysite">mysite.com</code>/awesomeclick");
+    xhr.responseType = "json";
+    xhr.onload = function() {
         alert(`This button has been clicked ${this.response.value} times!`);
-        }
-        xhr.send();
-        }
-        &lt;/script&gt;
-    </div>
+    }
+    xhr.send();
+}
+&lt;/script&gt;</div>
     <button onclick="clicked()">Press Me!</button>
     <script>
         function clicked() {
