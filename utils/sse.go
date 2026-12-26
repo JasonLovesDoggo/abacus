@@ -69,25 +69,12 @@ func (v *ValueEvent) listen() {
 			v.Mu.Unlock()
 
 		case keyValue := <-v.Message:
-			// First, get a snapshot of clients under read lock
+			// Hold the lock while sending. CloseStream closes these channels under
+			// the write lock, and sending on a closed channel panics. The sends
+			// never block, so the lock is held only briefly.
 			v.Mu.RLock()
-			clients, exists := v.TotalClients[keyValue.Key]
-			if !exists || len(clients) == 0 {
-				v.Mu.RUnlock()
-				continue
-			}
-
-			// Create a safe copy of client channels
-			clientChannels := make([]chan int, 0, len(clients))
-			for clientChan := range clients {
-				clientChannels = append(clientChannels, clientChan)
-			}
-			v.Mu.RUnlock()
-
-			// Send messages without holding the lock
-			// Use non-blocking sends for better performance
 			var failedClients []chan int
-			for _, clientChan := range clientChannels {
+			for clientChan := range v.TotalClients[keyValue.Key] {
 				select {
 				case clientChan <- keyValue.Value:
 					// Message sent successfully
@@ -97,6 +84,7 @@ func (v *ValueEvent) listen() {
 					failedClients = append(failedClients, clientChan)
 				}
 			}
+			v.Mu.RUnlock()
 
 			// Schedule removal of failed clients
 			for _, failedClient := range failedClients {
@@ -150,26 +138,15 @@ func SetStream(dbKey string, newValue int) {
 }
 
 func CloseStream(dbKey string) {
-	// First collect all channels to be closed while holding the lock
-	var channelsToClose []chan int
-
 	ValueEventServer.Mu.Lock()
-	if clients, exists := ValueEventServer.TotalClients[dbKey]; exists {
-		// Create a copy of all channels we need to close
-		for clientChan := range clients {
-			channelsToClose = append(channelsToClose, clientChan)
-		}
-		// Remove the entry from the map
-		delete(ValueEventServer.TotalClients, dbKey)
+	clients := ValueEventServer.TotalClients[dbKey]
+	delete(ValueEventServer.TotalClients, dbKey)
+	for clientChan := range clients {
+		close(clientChan)
 	}
 	ValueEventServer.Mu.Unlock()
 
-	// Now close the channels after releasing the lock
-	for _, ch := range channelsToClose {
-		close(ch)
-	}
-
-	if len(channelsToClose) > 0 {
-		log.Printf("Closed all streams for key %s (%d clients)", dbKey, len(channelsToClose))
+	if len(clients) > 0 {
+		log.Printf("Closed all streams for key %s (%d clients)", dbKey, len(clients))
 	}
 }
