@@ -3,11 +3,16 @@ package badge
 import (
 	"encoding/xml"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/golang/freetype/truetype"
+	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 	"pkg.jsn.cam/abacus/lib"
 )
 
@@ -542,5 +547,68 @@ func svgTextValues(t *testing.T, svg []byte) map[string]bool {
 				inText = false
 			}
 		}
+	}
+}
+
+// faceTextDimensions measures text with a truetype.Face, as
+// calculateTextDimensions used to.
+func faceTextDimensions(g *Generator, text string) textDimensions {
+	face := truetype.NewFace(g.font, &truetype.Options{Size: g.fontSize, DPI: g.dpi, Hinting: font.HintingFull})
+	var width fixed.Int26_6
+	for _, r := range text {
+		adv, ok := face.GlyphAdvance(r)
+		if !ok {
+			adv, _ = face.GlyphAdvance('?')
+		}
+		width += adv
+	}
+	ascent := float64(face.Metrics().Ascent) / 64
+	descent := float64(face.Metrics().Descent) / 64
+	return textDimensions{Width: float64(width) / 64, Height: ascent + descent, Ascent: ascent, Descent: descent}
+}
+
+func TestTextDimensionsMatchFace(t *testing.T) {
+	fonts, err := filepath.Glob("../../assets/fonts/*.ttf")
+	if err != nil || len(fonts) == 0 {
+		t.Fatalf("no fonts found: %v", err)
+	}
+	var ascii strings.Builder
+	for r := ' '; r <= '~'; r++ {
+		ascii.WriteRune(r)
+	}
+	texts := []string{"", "counter", "1234567", ascii.String(), "žluťoučký Привет 訪問 👋 e\u0301", "bad\xff\xc3utf8\x00"}
+
+	for _, path := range fonts {
+		// Below 8pt freetype's hinter panics on some glyphs of some fonts.
+		for _, size := range []float64{8, 9.5, 10, 11, 12, 13.37, 14, 16, 20, 24, 30, 48, 72, math.NaN()} {
+			g, err := NewGenerator(path, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range texts {
+				if got, want := g.calculateTextDimensions(text), faceTextDimensions(g, text); got != want {
+					t.Errorf("%s at %vpt, %q: got %+v, want %+v", filepath.Base(path), size, text, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestLargeFontSizeAllocation(t *testing.T) {
+	// Measuring with a Face allocates over 200 MB here, and runs out of memory
+	// at larger sizes.
+	g, err := NewGenerator("../../assets/fonts/Verdana.ttf", 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = g.GenerateFlat("counter", "1234567", "007ec6", "fff")
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+		t.Errorf("a 300pt badge allocated %d bytes, want at most 1 MiB", got)
 	}
 }
