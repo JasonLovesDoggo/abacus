@@ -104,8 +104,7 @@ func main() {
 	utils.InitPrometheus(stopping, getEnv("METRICS_ADDR", ":9091"), Client)
 	startPprofServer(stopping)
 
-	// Fly's proxy sends requests over a few long-lived HTTP/2 connections (h2c,
-	// see h2_backend in fly.toml). Its health checks use HTTP/1.1.
+	// HTTP/1.1, and HTTP/2 without TLS (h2c) for when h2_backend is on in fly.toml.
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
