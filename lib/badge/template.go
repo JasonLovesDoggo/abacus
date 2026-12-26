@@ -1,6 +1,7 @@
 package badge
 
-// Templates for different badge styles
+// Templates for different badge styles. parseTemplate understands only
+// {{.Name}} and {{if ne .LeftText ""}}...{{end}}.
 const (
 	// templateFlatStyle is the SVG template for flat style badges
 	templateFlatStyle = `
