@@ -13,7 +13,7 @@ priv fn single_width(g: State, d: i32) -> i32 {
 // MDRP and MIRP share the reference update and the minimum-distance rule.
 @overflow(wrap)
 priv fn relative(mut h: Hinter, op: u8) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     let indirect = op >= 0xe0
     let cvt = if indirect { h.stack.pop()? } else { 0 }
     let i = h.stack.pop()?
@@ -44,7 +44,7 @@ priv fn relative(mut h: Hinter, op: u8) fails { NotFound } {
 
 @overflow(wrap)
 priv fn absolute(mut h: Hinter, op: u8) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     let indirect = op >= 0x3e
     let index = if indirect { h.stack.pop()? } else { 0 }
     let i = h.stack.pop()?
@@ -90,7 +90,7 @@ priv fn original(p: Node, twilight: bool) -> Point {
 
 @overflow(wrap)
 priv fn move_points(mut h: Hinter, op: u8) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     let z = if op & 1 == 0 { g.zp1 } else { g.zp0 }
     let ref_id = if op & 1 == 0 { g.rp2 } else { g.rp1 }
     let d: i32 = 0
@@ -149,7 +149,7 @@ priv fn move_points(mut h: Hinter, op: u8) fails { NotFound } {
 
 @overflow(wrap)
 priv fn intersect(mut h: Hinter) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     let j = h.stack.pop()?
     let i = h.stack.pop()?
     let b1 = node(h, g.zp0, j)?.cur

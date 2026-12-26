@@ -44,15 +44,18 @@ pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: st
     let simple = style.ends_with("-simple")
     let left: [u8] = if simple { "" } else { label(params) }
     let f = b.fonts[face]
-    let scale = (0.5 + size * 72.0 * 64.0 / 72.0).to_i32()
+    // Go leaves the generator padding alone and uses the default face size for NaN.
+    let pixels = if size.is_nan() { 12.0 } else { size }
+    let scale = (0.5 + pixels * 72.0 * 64.0 / 72.0).to_i32()
     let ascent = (scale.to_f64() * f.ascent.to_f64() / f.em.to_f64()).ceil() / 64.0
     let descent = (scale.to_f64() * f.descent.to_f64() / f.em.to_f64()).ceil() / 64.0
     let text_height = ascent + descent
-    let pad = size * 0.45
+    let pad = if size.is_nan() { 5.0 } else { size * 0.45 }
+    let horizontal = if size.is_nan() { 16.0 } else { size * 1.5 }
     let height = text_height * 1.2 + pad * 2.0
     let y = pad + ascent + (height - pad * 2.0 - text_height) / 2.0
-    let lw = measure(f, face, scale, left, mut b.widths) + size * 1.5
-    let rw = measure(f, face, scale, right, mut b.widths) + size * 1.5
+    let lw = measure(f, face, scale, left, mut b.widths) + horizontal
+    let rw = measure(f, face, scale, right, mut b.widths) + horizontal
     svg(mut out, style, simple, family(face), size, bg, fg, left, right, lw, rw, height, y)
 }
 
@@ -122,11 +125,6 @@ priv fn color(raw: str) -> str fails { Error } {
     }
     if !valid { fail Error { text: "'$digits' is not a valid hex color (should be like 'fff' or 'ff5500')" } }
     "#$digits"
-}
-
-priv fn font_size(s: str) -> f64 {
-    let x = std.num.parse_f64(s) ?? 11.0
-    if x > 3.0 && x <= 512.0 { x } else { 11.0 }
 }
 
 @derive(Copy)

@@ -3,6 +3,22 @@ namespace badge
 priv fn decimal(x: f64) -> str {
     let s = ""
     std.text.push_f64_shortest_compact(mut s, x)
+    // Go switches to scientific notation at 1e6. Even after the signed
+    // 26.6 width wraps, the magnitude is below 1e8. Escape the exponent sign.
+    if x >= 1000000.0 || x <= -1000000.0 {
+        let sign: u64 = if x < 0.0 { 1 } else { 0 }
+        let point = s.find(".") ?? s.len()
+        let digits = s.replace(".", "")
+        let end = digits.len()
+        while end > sign + 1 && digits.byte(end - 1) == '0' { end -= 1 }
+        let out = digits[0..sign + 1].clone()
+        if end > sign + 1 {
+            out.push(".")
+            out.push(digits[sign + 1..end])
+        }
+        out.push(if point == sign + 7 { "e&#43;06" } else { "e&#43;07" })
+        return out
+    }
     s
 }
 
@@ -26,13 +42,18 @@ priv fn escape(mut out: std.bytes.Bytes, text: [u8]) {
     out.push_bytes(text[start..text.len()])
 }
 
-priv fn text_element(mut out: std.bytes.Bytes, indent: str, x: str, y: str, shadow: str, text: [u8]) {
-    if !shadow.is_empty() {
+priv struct Baseline {
+    y: str
+    shadow: str
+}
+
+priv fn text_element(mut out: std.bytes.Bytes, indent: str, x: str, line: Baseline, text: [u8]) {
+    if !line.shadow.is_empty() {
         out.push_str(indent)
         out.push_str("<text x=\"")
         out.push_str(x)
         out.push_str("\" y=\"")
-        out.push_str(shadow)
+        out.push_str(line.shadow)
         out.push_str("\" fill=\"#010101\" fill-opacity=\".3\">")
         escape(mut out, text)
         out.push_str("</text>\n")
@@ -41,7 +62,7 @@ priv fn text_element(mut out: std.bytes.Bytes, indent: str, x: str, y: str, shad
     out.push_str("<text x=\"")
     out.push_str(x)
     out.push_str("\" y=\"")
-    out.push_str(y)
+    out.push_str(line.y)
     out.push_str("\">")
     escape(mut out, text)
     out.push_str("</text>\n")
@@ -101,15 +122,15 @@ priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size:
     out.push_str(decimal(size))
     out.push_str("\">\n")
     let shadow = if square { "" } else { decimal(y - 1.0) }
-    let baseline = decimal(y)
+    let baseline = Baseline { y: decimal(y), shadow: move shadow }
     if !simple {
         out.push_str("    \n")
         if !left.is_empty() {
-            text_element(mut out, "      ", decimal(lw / 2.0), baseline, shadow, left)
+            text_element(mut out, "      ", decimal(lw / 2.0), baseline, left)
             out.push_str("    \n")
         }
     }
     let x = decimal(if simple { rw / 2.0 } else { lw + rw / 2.0 })
-    text_element(mut out, "    ", x, baseline, shadow, right)
+    text_element(mut out, "    ", x, baseline, right)
     out.push_str("  </g>\n</svg>\n")
 }
