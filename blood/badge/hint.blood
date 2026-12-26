@@ -69,7 +69,7 @@ priv fn binary_op(op: u8, a: i32, b: i32) -> i32 fails { NotFound } {
 }
 
 priv fn run(mut h: Hinter, data: [u8], code: Span) fails { NotFound } {
-    h.gs = h.initial
+    h.gs = h.initial.clone()
     h.stack.clear()
     let calls: Vec<Frame> = []
     let program = code
@@ -147,7 +147,7 @@ priv fn run(mut h: Hinter, data: [u8], code: Span) fails { NotFound } {
 
 @overflow(wrap)
 priv fn execute(mut h: Hinter, op: u8) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     match op {
         0 | 1 | 2 | 3 | 4 | 5 => {
             let v = if op & 1 == 0 { Direction { x: 0, y: 16384 } } else { Direction {} }
@@ -248,7 +248,7 @@ priv fn execute(mut h: Hinter, op: u8) fails { NotFound } {
 
 @overflow(wrap)
 priv fn arithmetic(mut h: Hinter, op: u8) fails { NotFound } {
-    let g = h.gs
+    let g = h.gs.clone()
     match op {
         0x42 | 0x44 | 0x70 => {
             let v = h.stack.pop()?

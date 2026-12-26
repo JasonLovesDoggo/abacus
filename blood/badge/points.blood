@@ -21,7 +21,6 @@ priv struct Direction {
     y: i32 = 0
 }
 
-@derive(Copy)
 priv struct State {
     pv: Direction = Direction {}
     fv: Direction = Direction {}
@@ -80,7 +79,7 @@ priv fn prepare(f: Font, scale: i32, first: bool) -> Hinter fails { NotFound } {
     h.initial = State {
         pv: Direction {}, fv: Direction {}, dv: Direction {}
         rp0: 0, rp1: 0, rp2: 0, zp0: 1, zp1: 1, zp2: 1, loops: 1
-        ..h.gs
+        ..h.gs.clone()
     }
     if !first {
         for p in mut h.twilight { p = Node {} }
