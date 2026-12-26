@@ -79,32 +79,40 @@ func init() {
 		log.Fatalf("Redis DB must be between 0-16: %v", DbNum)
 	}
 
-	// Default pool of 10 was getting timed out tens of thousands of times per
-	// day under load. Redis instance is dedicated to this app, so we can lean
-	// on it. PoolTimeout = 1.2s = fail-fast (vs the 4s default).
-	poolOpts := func(db int) *redis.Options {
-		return &redis.Options{
-			Addr:         ADDR,
-			Username:     os.Getenv("REDIS_USERNAME"),
-			Password:     os.Getenv("REDIS_PASSWORD"),
-			DB:           db,
-			PoolSize:     100,
-			MinIdleConns: 10,
-			ReadTimeout:  500 * time.Millisecond,
-			WriteTimeout: 500 * time.Millisecond,
-			PoolTimeout:  1200 * time.Millisecond,
-			// go-redis defaults to 3 retries with backoff up to 512ms. During
-			// a Redis brownout this amplifies the cascade — each failing call
-			// holds a pool slot for retry₁ + backoff₁ + retry₂ + backoff₂ +
-			// retry₃ (up to ~2s) instead of just failing. One retry is enough
-			// to cover transient single-connection drops without turning the
-			// library into a cascade amplifier.
-			MaxRetries:      1,
-			MinRetryBackoff: 8 * time.Millisecond,
-			MaxRetryBackoff: 100 * time.Millisecond, // default 512ms is too patient under load
-		}
-	}
 	Client = redis.NewClient(poolOpts(DbNum))
+}
+
+// Default pool of 10 was getting timed out tens of thousands of times per
+// day under load. Redis instance is dedicated to this app, so we can lean
+// on it. PoolTimeout = 1.2s = fail-fast (vs the 4s default).
+func poolOpts(db int) *redis.Options {
+	return &redis.Options{
+		Addr:         os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
+		Username:     os.Getenv("REDIS_USERNAME"),
+		Password:     os.Getenv("REDIS_PASSWORD"),
+		DB:           db,
+		PoolSize:     100,
+		MinIdleConns: 10,
+		ReadTimeout:  500 * time.Millisecond,
+		WriteTimeout: 500 * time.Millisecond,
+		PoolTimeout:  1200 * time.Millisecond,
+		// go-redis defaults to 3 retries with backoff up to 512ms. During
+		// a Redis brownout this amplifies the cascade — each failing call
+		// holds a pool slot for retry₁ + backoff₁ + retry₂ + backoff₂ +
+		// retry₃ (up to ~2s) instead of just failing. One retry is enough
+		// to cover transient single-connection drops without turning the
+		// library into a cascade amplifier.
+		MaxRetries:      1,
+		MinRetryBackoff: 8 * time.Millisecond,
+		MaxRetryBackoff: 100 * time.Millisecond, // default 512ms is too patient under load
+		// PoolTimeout only covers waiting for a free slot, not the dial
+		// that follows. The defaults (5 tries of 5s) let a request hang
+		// for up to 25s when Redis stops answering. 1.5s leaves room for
+		// one lost SYN, which TCP resends after 1s. DialerRetries counts
+		// every try, so 1 means no retry.
+		DialTimeout:   1500 * time.Millisecond,
+		DialerRetries: 1,
+	}
 }
 
 func setupMockRedis() {
