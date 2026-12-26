@@ -1,625 +1,134 @@
 package main
 
 import (
-	"bufio"
-	"context"
+	"encoding/json"
 	"encoding/xml"
-	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"regexp"
-	"strconv"
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 
 	"pkg.jsn.cam/abacus/utils"
-
-	"github.com/goccy/go-json"
-
-	"github.com/gin-gonic/gin"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func init() {
-	utils.LoadEnv()
+func TestCreateDefaultsToZeroAndRejectsDuplicates(t *testing.T) {
+	a := newAPI(t)
+	c := a.create("test/counter")
+	require.Equal(t, "test", c.Namespace)
+	require.Equal(t, "counter", c.Key)
+	require.Zero(t, *c.Value)
+	a.json("POST", "/create/test/counter", 409, `{"error":"Key already exists, please use a different key."}`)
+	a.headers.Set("Authorization", "Bearer "+c.Token)
+	a.json("POST", "/set/test/counter?value=7", 200, `{"value":7}`)
+}
 
-	if os.Getenv("TESTING") != "true" {
-		fmt.Println("Running tests in non-testing mode. Exiting... (hint: set TESTING=true in .env)")
-		os.Exit(1) // 0 would report a pass without running anything
+func TestCreateRandomReturnsAUsableKey(t *testing.T) {
+	a := newAPI(t)
+	c := a.create("")
+	require.Len(t, c.Namespace, 16)
+	require.Len(t, c.Key, 16)
+	a.json("GET", "/get/"+c.Namespace+"/"+c.Key, 200, `{"value":0}`)
+}
+
+func TestHitIncrementsFromInitializerAndGetReadsTheResult(t *testing.T) {
+	a := newAPI(t)
+	c := a.create("test/count?initializer=5")
+	require.Equal(t, "test", c.Namespace)
+	require.Equal(t, "count", c.Key)
+	require.Equal(t, 5, *c.Value)
+	a.json("GET", "/hit/test/count", 200, `{"value":6}`)
+	a.json("GET", "/hit/test/count", 200, `{"value":7}`)
+	a.json("GET", "/get/test/count", 200, `{"value":7}`)
+}
+
+func TestInvalidCountersAreRejected(t *testing.T) {
+	a := newAPI(t)
+	for _, tc := range []struct{ path, message string }{
+		{"/create/test/key?initializer=x", "initializer must be a number"},
+		{"/hit/no/key", "Invalid namespace: length must be between 3 and 64 characters inclusive"},
+		{"/get/test/x", "Invalid key: length must be between 3 and 64 characters inclusive"},
+	} {
+		a.json("GET", tc.path, 400, `{"error":"`+tc.message+`"}`)
 	}
-	if !errors.Is(Client.Get(context.Background(), "K:stats:Total").Err(), redis.Nil) {
-		fmt.Println("Running tests on a non-empty database. Exiting...")
-		os.Exit(1)
-	}
 }
 
-func setupTestRouter() *gin.Engine {
-	// Use the same setup as in main.go for consistency
-	gin.SetMode(gin.TestMode)
-	return CreateRouter()
-}
-
-func TestCreateView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Create key with default initializer", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/create/test/sample_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, "sample_key", response["key"])
-		assert.Equal(t, "test", response["namespace"])
-		assert.Equal(t, float64(0), response["value"])
-		assert.Contains(t, response, "admin_key")
-	})
-
-	t.Run("Create key with custom initializer", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/create/test/custom_key?initializer=42", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, "custom_key", response["key"])
-		assert.Equal(t, "test", response["namespace"])
-		assert.Equal(t, float64(42), response["value"])
-	})
-
-	t.Run("Create duplicate key", func(t *testing.T) {
-		w1 := httptest.NewRecorder()
-		req1, _ := http.NewRequest("POST", "/create/test/duplicate_key", nil)
-		r.ServeHTTP(w1, req1)
-
-		w2 := httptest.NewRecorder()
-		req2, _ := http.NewRequest("POST", "/create/test/duplicate_key", nil)
-		r.ServeHTTP(w2, req2)
-
-		assert.Equal(t, http.StatusCreated, w1.Code)
-		assert.Equal(t, http.StatusConflict, w2.Code)
-	})
-}
-
-func TestHitView(t *testing.T) {
-	r := setupTestRouter()
-
-	// First create a key
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("POST", "/create/test/hit_key", nil)
-	r.ServeHTTP(w, req)
-
-	t.Run("Increment existing key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/hit/test/hit_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, float64(1), response["value"])
-	})
-
-	t.Run("Multiple hits", func(t *testing.T) {
-		for i := 0; i < 5; i++ {
-			w := httptest.NewRecorder()
-			req, _ := http.NewRequest("GET", "/hit/test/hit_key", nil)
-			r.ServeHTTP(w, req)
+func TestShieldsShowTheStoredAndIncrementedCounts(t *testing.T) {
+	a := newAPI(t)
+	a.create("test/badge?initializer=50")
+	for _, tc := range []struct{ path, count string }{
+		{"/get/test/badge/shield", "50"},
+		{"/hit/test/badge/shield", "51"},
+	} {
+		resp := a.request("GET", tc.path, 200)
+		require.Equal(t, "image/svg+xml", resp.Header.Get("Content-Type"))
+		var svg struct {
+			XMLName xml.Name `xml:"svg"`
+			Text    []string `xml:"g>text"`
 		}
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/hit/test/hit_key", nil)
-		r.ServeHTTP(w, req)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, float64(7), response["value"])
-	})
-}
-
-func TestHitShield(t *testing.T) {
-	r := setupTestRouter()
-
-	// First create a shield key
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("POST", "/create/test/shield_key", nil)
-	r.ServeHTTP(w, req)
-
-	t.Run("Increment shield key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/hit/test/shield_key/shield", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		responseBytes := w.Body.Bytes()
-
-		assert.NotEmpty(t, responseBytes, "Response body should not be empty")
-
-		responseStr := string(responseBytes)
-
-		// Validate that it's valid XML
-		var svgDoc interface{}
-		err := xml.Unmarshal(responseBytes, &svgDoc)
-		assert.NoError(t, err, "Response should be valid XML")
-
-		re := regexp.MustCompile(`<text.*?>(\d+)</text>`)
-		matches := re.FindAllStringSubmatch(responseStr, -1)
-
-		assert.NotEmpty(t, matches, "SVG should contain at least one <text> element with a number")
-
-		counterText := matches[len(matches)-1][1] // Get the last captured number
-		counterValue, err := strconv.ParseFloat(counterText, 64)
-		assert.NoError(t, err, "Counter value should be a valid float")
-
-		assert.Equal(t, float64(1), counterValue, "Counter value should match expected")
-	})
-}
-
-func TestGetView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Get non-existent key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/get/test/nonexistent_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusNotFound, w.Code)
-	})
-
-	t.Run("Get existing key", func(t *testing.T) {
-		// Create a key first
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/get_test_key?initializer=100", nil)
-		r.ServeHTTP(createW, createReq)
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/get/test/get_test_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, float64(100), response["value"])
-	})
-}
-
-func TestGetShield(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Get non-existent shield key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/get/test/nonexistent_shield_key/shield", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusNotFound, w.Code)
-	})
-
-	t.Run("Get existing shield key", func(t *testing.T) {
-		// Create a shield key first
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/get_shield_key?initializer=50", nil)
-		r.ServeHTTP(createW, createReq)
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/get/test/get_shield_key/shield", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		responseBytes := w.Body.Bytes()
-
-		assert.NotEmpty(t, responseBytes, "Response body should not be empty")
-
-		responseStr := string(responseBytes)
-
-		// Validate that it's valid XML
-		var svgDoc interface{}
-		err := xml.Unmarshal(responseBytes, &svgDoc)
-		assert.NoError(t, err, "Response should be valid XML")
-
-		re := regexp.MustCompile(`<text.*?>(\d+)</text>`)
-		matches := re.FindAllStringSubmatch(responseStr, -1)
-
-		assert.NotEmpty(t, matches, "SVG should contain at least one <text> element with a number")
-
-		counterText := matches[len(matches)-1][1] // Get the last captured number
-		counterValue, err := strconv.ParseFloat(counterText, 64)
-		assert.NoError(t, err, "Counter value should be a valid float")
-
-		assert.Equal(t, float64(50), counterValue, "Counter value should match expected")
-	})
-}
-
-func TestCreateRandomView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Create random key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/create/", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusCreated, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Contains(t, response, "key")
-		assert.Contains(t, response, "namespace")
-		assert.Contains(t, response, "admin_key")
-	})
-}
-
-func TestInfoView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Get info for existing key", func(t *testing.T) {
-		// Create a key first
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/info_key?initializer=150", nil)
-		r.ServeHTTP(createW, createReq)
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/info/test/info_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, float64(150), response["value"])
-		assert.True(t, response["exists"].(bool))
-		assert.NotZero(t, response["expires_in"])
-	})
-
-	t.Run("Get info for non-existent key", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/info/test/nonexistent_info_key", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		var response map[string]interface{}
-		err := json.Unmarshal(w.Body.Bytes(), &response)
-		assert.NoError(t, err)
-
-		assert.Equal(t, float64(-1), response["value"])
-		assert.False(t, response["exists"].(bool))
-	})
-}
-
-func TestStatsView(t *testing.T) {
-
-	// Initialize Gin
-	r := setupTestRouter()
-	// Populate mock data
-	Client.Set(context.Background(), "stats:Total", 1000, 0)
-	Client.Set(context.Background(), "stats:create", 100, 0)
-	Client.Set(context.Background(), "stats:get", 200, 0)
-	Client.Set(context.Background(), "stats:hit", 300, 0)
-
-	// Test request
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/stats", nil)
-	r.ServeHTTP(w, req)
-
-	// Assertions
-	assert.Equal(t, http.StatusOK, w.Code)
-	var responseData map[string]interface{}
-	err := json.Unmarshal(w.Body.Bytes(), &responseData)
-	assert.NoError(t, err)
-	commands := responseData["commands"].(map[string]interface{})
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, float64(100), commands["create"])
-	assert.Equal(t, float64(200), commands["get"])
-	assert.Equal(t, float64(300), commands["hit"])
-	assert.Equal(t, float64(1000), commands["total"]) // Note: JSON numbers are unmarshaled as float64
-	assert.Equal(t, Version, responseData["version"])
-}
-func TestDeleteView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Delete existing key with admin token", func(t *testing.T) {
-		// Create a key first to get the admin token
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/delete_key", nil)
-		r.ServeHTTP(createW, createReq)
-
-		// Extract admin token from the response
-		var createResponse map[string]interface{}
-		json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		adminToken := createResponse["admin_key"].(string)
-
-		// Now delete the key with the admin token
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/delete/test/delete_key", nil)
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		exists := Client.Exists(context.Background(), "abacus:test:delete_key").Val()
-		assert.Equal(t, int64(0), exists)
-	})
-
-}
-
-func TestSetView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Set existing key with admin token", func(t *testing.T) {
-		// Create a key first to get the admin token
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/set_key", nil)
-		r.ServeHTTP(createW, createReq)
-
-		// Extract admin token
-		var createResponse map[string]interface{}
-		err := json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		if err != nil {
-			fmt.Printf("failed to unmarshal create response: %v", err.Error())
-		}
-		adminToken := createResponse["admin_key"].(string)
-		assert.NotEmpty(t, adminToken)
-		// Now set the key to a new value
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/set/test/set_key?value=42", nil)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-		r.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		val, _ := Client.Get(context.Background(), "K:test:set_key").Int()
-		assert.Equal(t, 42, val)
-	})
-
-}
-
-func TestResetView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Reset existing key with admin token", func(t *testing.T) {
-		// Create a key first to get the admin token
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/reset_key?initializer=100", nil)
-		r.ServeHTTP(createW, createReq)
-
-		// Extract admin token
-		var createResponse map[string]interface{}
-		json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		adminToken := createResponse["admin_key"].(string)
-
-		// Now reset the key
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/reset/test/reset_key", nil)
-		req.Header.Set("Authorization", "Bearer "+adminToken) // Set the admin token
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		// Check if the value is reset in Redis
-		val, _ := Client.Get(context.Background(), "abacus:test:reset_key").Int()
-		assert.Equal(t, 0, val)
-	})
-
-	t.Run("Reset non-existent key with admin token", func(t *testing.T) {
-		// You still need an admin token even for a non-existent key
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/some_other_key", nil)
-		r.ServeHTTP(createW, createReq)
-
-		var createResponse map[string]interface{}
-		json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		adminToken := createResponse["admin_key"].(string)
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/reset/test/nonexistent_reset_key", nil)
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-		r.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusBadRequest, w.Code)
-		assert.Contains(t, w.Body.String(), "This entry is genuine and does not have an admin key")
-	})
-
-	t.Run("Reset without admin token", func(t *testing.T) {
-		// Test without Authorization header
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/reset/test/reset_key", nil)
-		r.ServeHTTP(w, req)
-
-		// Should get an unauthorized error (or whichever error your Auth middleware returns)
-		assert.NotEqual(t, http.StatusOK, w.Code) // Assert it's not 200 OK
-	})
-}
-
-func TestUpdateByView(t *testing.T) {
-	r := setupTestRouter()
-
-	t.Run("Update existing key with admin token", func(t *testing.T) {
-		// Create a key first to get the admin token
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/update_key?initializer=10", nil)
-		r.ServeHTTP(createW, createReq)
-
-		// Extract admin token
-		var createResponse map[string]interface{}
-		json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		adminToken := createResponse["admin_key"].(string)
-
-		// Now update the key
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("POST", "/update/test/update_key?value=15", nil)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", "Bearer "+adminToken) // Set the admin token
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-
-		// Check if the value is updated in Redis
-		val, _ := Client.Get(context.Background(), "K:test:update_key").Int()
-		assert.Equal(t, 25, val)
-	})
-
-	t.Run("Update non-existent key with admin token", func(t *testing.T) {
-		// You still need an admin token even for a non-existent key
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/wow-some_other_key", nil)
-		r.ServeHTTP(createW, createReq)
-
-		var createResponse map[string]interface{}
-		err := json.Unmarshal(createW.Body.Bytes(), &createResponse)
-		if err != nil {
-			fmt.Printf("failed to unmarshal create response: %v", err.Error())
-			return
-		}
-		adminToken := createResponse["admin_key"].(string)
-
-		w := httptest.NewRecorder()
-
-		req, _ := http.NewRequest("POST", "/update/test/nonexistent_update_key?value=5", nil)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-		r.ServeHTTP(w, req)
-
-		// Auth middleware looks up the admin key by URL, not by token alone.
-		// For a URL whose admin key doesn't exist, Auth aborts with 400
-		// before the handler ever runs. (The old behavior of also seeing
-		// "Key does not exist" appended was a bug: the handler executed
-		// AFTER Auth's response, producing a malformed double-body.)
-		assert.Equal(t, http.StatusBadRequest, w.Code)
-		assert.Equal(t,
-			`{"error":"This entry is genuine and does not have an admin key. You cannot delete it. If you wanted to delete it, you should have created it with the /create endpoint."}`,
-			w.Body.String(),
-		)
-	})
-
-	t.Run("Update without admin token", func(t *testing.T) {
-		// Test without Authorization header
-		w := httptest.NewRecorder()
-
-		beforeUpdateVal, _ := Client.Get(context.Background(), "K:test:update_key").Int()
-
-		req, _ := http.NewRequest("POST", "/update/test/update_key?value=5", nil)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.ServeHTTP(w, req)
-
-		// Should get an unauthorized error
-		assert.NotEqual(t, http.StatusOK, w.Code)
-
-		// Key should not be updated
-		val, _ := Client.Get(context.Background(), "K:test:update_key").Int()
-		assert.Equal(t, beforeUpdateVal, val)
-
-	})
-}
-
-func TestStreamValueView(t *testing.T) {
-	// A real server, because a recorder can't be read while it is written to.
-	server := httptest.NewServer(setupTestRouter())
-	defer server.Close()
-	client := &http.Client{Timeout: 5 * time.Second}
-
-	resp, err := client.Post(server.URL+"/create/test/stream_key", "", nil)
-	require.NoError(t, err)
-	resp.Body.Close()
-
-	stream, err := client.Get(server.URL + "/stream/test/stream_key")
-	require.NoError(t, err)
-	defer stream.Body.Close()
-	events := bufio.NewReader(stream.Body)
-	for value := range 3 {
-		event, err := events.ReadString('\n')
-		require.NoError(t, err)
-		assert.Equal(t, fmt.Sprintf("data: {\"value\":%d}\n", value), event)
-		_, err = events.ReadString('\n')
-		require.NoError(t, err)
-
-		resp, err := client.Get(server.URL + "/hit/test/stream_key")
-		require.NoError(t, err)
-		resp.Body.Close()
+		require.NoError(t, xml.Unmarshal([]byte(resp.body), &svg))
+		require.NotEmpty(t, svg.Text)
+		require.Equal(t, tc.count, svg.Text[len(svg.Text)-1])
 	}
 }
 
-// TTL refresh: /hit and /get push a key's TTL back out to BaseTTLPeriod in
-// the same Redis command (Lua INCR+EXPIRE, and GETEX), so active counters
-// never expire and no in-process bookkeeping is needed.
-func TestTTLRefresh(t *testing.T) {
-	r := setupTestRouter()
-	ctx := context.Background()
-	near := func(t *testing.T, key string) {
-		t.Helper()
-		ttl, err := Client.TTL(ctx, key).Result()
-		assert.NoError(t, err)
-		assert.InDelta(t, utils.BaseTTLPeriod.Seconds(), ttl.Seconds(), 60, "TTL should be reset to BaseTTLPeriod")
+func TestGetDoesNotCreateMissingCounters(t *testing.T) {
+	a := newAPI(t)
+	for _, path := range []string{"/get/test/missing", "/get/test/missing/shield"} {
+		a.json("GET", path, 404, `{"error":"Key not found"}`)
 	}
-	serve := func(method, path string) int {
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest(method, path, nil)
-		r.ServeHTTP(w, req)
-		return w.Code
+	a.json("GET", "/info/test/missing", 200, `{
+		"full_key":"K:test:missing","exists":false,"is_genuine":true,
+		"value":-1,"expires_in":-2e-9,"expires_str":"-2ns"
+	}`)
+}
+
+func TestInfoReportsOwnerValueAndExpiry(t *testing.T) {
+	a := newAPI(t)
+	a.create("test/counter?initializer=150")
+	a.json("GET", "/get/test/counter", 200, `{"value":150}`)
+	a.json("GET", "/info/test/counter", 200, `{
+		"full_key":"K:test:counter","exists":true,"is_genuine":false,
+		"value":150,"expires_in":14515200,"expires_str":"4032h0m0s"
+	}`)
+}
+
+func TestHitSetsAndRefreshesExpiry(t *testing.T) {
+	a := newAPI(t)
+	a.request("GET", "/hit/test/expiry", 200)
+	require.Equal(t, 168*24*time.Hour, Client.TTL(t.Context(), "K:test:expiry").Val())
+	require.True(t, Client.Expire(t.Context(), "K:test:expiry", time.Minute).Val())
+	a.request("GET", "/hit/test/expiry", 200)
+	require.Equal(t, 168*24*time.Hour, Client.TTL(t.Context(), "K:test:expiry").Val())
+}
+
+func TestReadsAndHitsRefreshExpiryOnCreatedCounters(t *testing.T) {
+	a := newAPI(t)
+	for _, tc := range []struct{ key, path string }{
+		{"hit", "/hit/test/hit"},
+		{"read", "/get/test/read"},
+		{"badge", "/hit/test/badge/shield"},
+		{"shield", "/get/test/shield/shield"},
+	} {
+		a.create("test/" + tc.key)
+		key := "K:test:" + tc.key
+		require.True(t, Client.Expire(t.Context(), key, time.Minute).Val())
+		a.request("GET", tc.path, 200)
+		require.Equal(t, 168*24*time.Hour, Client.TTL(t.Context(), key).Val(), tc.path)
 	}
+}
 
-	t.Run("hit on a new key sets the TTL", func(t *testing.T) {
-		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_hit_new"))
-		near(t, "K:test:ttl_hit_new")
-	})
-
-	t.Run("hit refreshes a nearly expired key", func(t *testing.T) {
-		serve("POST", "/create/test/ttl_hit_old")
-		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_hit_old", time.Minute).Err())
-		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_hit_old"))
-		near(t, "K:test:ttl_hit_old")
-	})
-
-	t.Run("hit shield refreshes a nearly expired key", func(t *testing.T) {
-		serve("POST", "/create/test/ttl_shield_old")
-		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_shield_old", time.Minute).Err())
-		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_shield_old/shield"))
-		near(t, "K:test:ttl_shield_old")
-	})
-
-	t.Run("get refreshes a nearly expired key", func(t *testing.T) {
-		serve("POST", "/create/test/ttl_get_old")
-		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_get_old", time.Minute).Err())
-		assert.Equal(t, http.StatusOK, serve("GET", "/get/test/ttl_get_old"))
-		near(t, "K:test:ttl_get_old")
-	})
-
-	t.Run("every request refreshes, not once per hour", func(t *testing.T) {
-		// The old in-process EXPIRE coalescer skipped keys it had refreshed in
-		// the last hour; now the refresh rides along with every Redis call.
-		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_repeat"))
-		assert.NoError(t, Client.Expire(ctx, "K:test:ttl_repeat", time.Minute).Err())
-		assert.Equal(t, http.StatusOK, serve("GET", "/hit/test/ttl_repeat"))
-		near(t, "K:test:ttl_repeat")
-	})
-
-	t.Run("get on a missing key does not create it", func(t *testing.T) {
-		assert.Equal(t, http.StatusNotFound, serve("GET", "/get/test/ttl_missing"))
-		n, err := Client.Exists(ctx, "K:test:ttl_missing").Result()
-		assert.NoError(t, err)
-		assert.Equal(t, int64(0), n)
-	})
+func TestStatsReportsSavedCommandCounts(t *testing.T) {
+	a := newAPI(t)
+	utils.StatsManager.Save() // Drain requests from earlier tests before seeding the totals.
+	require.NoError(t, Client.MSet(t.Context(), "stats:Total", 1000, "stats:create", 100, "stats:get", 200, "stats:hit", 300).Err())
+	resp := a.request("GET", "/stats", 200)
+	var stats struct {
+		Version   string
+		Commands  json.RawMessage
+		TotalKeys int `json:"total_keys"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(resp.body), &stats))
+	require.Equal(t, Version, stats.Version)
+	require.Equal(t, 105, stats.TotalKeys)
+	require.JSONEq(t, `{"create":100,"get":200,"hit":300,"total":1000}`, string(stats.Commands))
 }

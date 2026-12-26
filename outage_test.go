@@ -2,8 +2,6 @@ package main
 
 import (
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -11,8 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Redis that accepts connections and never answers must not look like a counter
-// that doesn't exist, or like one that is 0.
+// Redis that never answers must not look like a counter that is missing or 0.
 func TestNoAnswerFromRedisIsAnError(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -20,26 +17,20 @@ func TestNoAnswerFromRedisIsAnError(t *testing.T) {
 
 	working := Client
 	defer func() { Client = working }()
-	options := poolOpts(0)
-	options.Addr = silent.Addr().String()
-	options.ReadTimeout = 20 * time.Millisecond
-	Client = redis.NewClient(options)
+	Client = redis.NewClient(&redis.Options{Addr: silent.Addr().String(), ReadTimeout: 20 * time.Millisecond, MaxRetries: 1})
 	defer Client.Close()
-	r := setupTestRouter()
+	a := serve(t, setupTestRouter())
 
-	for _, test := range []struct{ method, path string }{
-		{"GET", "/hit/outage/key"},
-		{"GET", "/hit/outage/key/shield"},
-		{"GET", "/get/outage/key"},
-		{"GET", "/get/outage/key/shield"},
-		{"GET", "/info/outage/key"},
-		{"GET", "/create/outage/key"},
-		{"GET", "/stats"},
-		{"POST", "/set/outage/key?value=1&token=x"},
+	for _, tc := range []struct{ method, path, message string }{
+		{"GET", "/hit/test/key", "Failed to get data."},
+		{"GET", "/hit/test/key/shield", "Failed to get data."},
+		{"GET", "/get/test/key", "Failed to get data."},
+		{"GET", "/get/test/key/shield", "Failed to get data."},
+		{"GET", "/info/test/key", "Failed to get data."},
+		{"GET", "/create/test/key", "Failed to create."},
+		{"GET", "/stats", "Failed to get stats."},
+		{"POST", "/set/test/key?value=1&token=x", "Failed to verify token."},
 	} {
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(test.method, test.path, nil))
-		require.Equal(t, http.StatusInternalServerError, w.Code, test.path)
-		require.Contains(t, w.Body.String(), "Try again later.", test.path)
+		a.json(tc.method, tc.path, 500, `{"error":"`+tc.message+` Try again later."}`)
 	}
 }
