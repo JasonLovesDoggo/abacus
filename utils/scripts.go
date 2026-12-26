@@ -13,15 +13,6 @@ end
 return redis.call("INCRBY", KEYS[1], ARGV[1])
 `)
 
-// IncrWithTTL increments KEYS[1] and pushes its TTL out to ARGV[1] seconds in
-// one command, so a counter that keeps getting hit never expires. Replaces
-// the old INCR followed by a separate, coalesced EXPIRE call.
-var IncrWithTTL = redis.NewScript(`
-local v = redis.call("INCR", KEYS[1])
-redis.call("EXPIRE", KEYS[1], ARGV[1])
-return v
-`)
-
 // CreateWithAdmin atomically creates the counter key and writes the admin key
 // in a single RTT. KEYS[1]=counter, KEYS[2]=admin, ARGV[1]=initialValue,
 // ARGV[2]=ttlSeconds, ARGV[3]=adminToken. Returns 1 if created, 0 if the
