@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -359,6 +361,43 @@ func TestStreamConcurrencyStress(t *testing.T) {
 	// Clean up
 	resp.Body.Close()
 	time.Sleep(200 * time.Millisecond)
+}
+
+// Joining and leaving went through two queues. When a client left at once, its
+// removal could be handled first, and then it stayed registered forever.
+func TestClientsThatLeaveAtOnceAreForgotten(t *testing.T) {
+	server := httptest.NewServer(setupTestRouter())
+	defer server.Close()
+	var wg sync.WaitGroup
+	for worker := range 20 {
+		wg.Go(func() {
+			for i := range 100 {
+				timeout := time.Duration(100+worker*i) * time.Microsecond
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				req, _ := http.NewRequestWithContext(ctx, "GET", server.URL+"/stream/leave/at-once", nil)
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					resp.Body.Close()
+				}
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	require.Eventually(t, func() bool { return countClientsForKey("K:leave:at-once") == 0 },
+		3*time.Second, 10*time.Millisecond)
+}
+
+// The response used to start with the first value, so a client watching a
+// counter that didn't exist yet saw nothing at all, not even the headers.
+func TestStreamOfMissingCounterOpensAtOnce(t *testing.T) {
+	server := httptest.NewServer(setupTestRouter())
+	defer server.Close()
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(server.URL + "/stream/missing/" + strconv.FormatInt(time.Now().UnixNano(), 10))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 }
 
 func countClientsForKey(key string) int {

@@ -73,7 +73,7 @@ var Prom = struct {
 
 // InitPrometheus registers all collectors and starts the scrape server on addr.
 // Fly auto-scrapes 0.0.0.0:9091/metrics every 15s when [metrics] is set in fly.toml.
-func InitPrometheus(ctx context.Context, addr string, main, rl *redis.Client) {
+func InitPrometheus(ctx context.Context, addr string, main *redis.Client) {
 	if Prom.registered {
 		return
 	}
@@ -166,7 +166,6 @@ func InitPrometheus(ctx context.Context, addr string, main, rl *redis.Client) {
 	))
 
 	registerPoolGauges("main", main)
-	registerPoolGauges("ratelimit", rl)
 
 	Prom.registered = true
 

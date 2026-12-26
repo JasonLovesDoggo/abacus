@@ -35,11 +35,10 @@ const (
 )
 
 var (
-	Client          *redis.Client
-	RateLimitClient *redis.Client
-	DbNum           = 0 // 0-16
-	StartTime       time.Time
-	Shard           string
+	Client    *redis.Client
+	DbNum     = 0 // 0-16
+	StartTime time.Time
+	Shard     string
 )
 
 const is32Bit = uint64(^uintptr(0)) != ^uint64(0)
@@ -106,7 +105,6 @@ func init() {
 		}
 	}
 	Client = redis.NewClient(poolOpts(DbNum))
-	RateLimitClient = redis.NewClient(poolOpts(DbNum + 1))
 }
 
 func setupMockRedis() {
@@ -120,9 +118,6 @@ func setupMockRedis() {
 
 	// Connect clients to miniredis
 	Client = redis.NewClient(&redis.Options{
-		Addr: mr.Addr(),
-	})
-	RateLimitClient = redis.NewClient(&redis.Options{
 		Addr: mr.Addr(),
 	})
 }
@@ -250,7 +245,7 @@ func CreateRouter() *gin.Engine {
 	route := r.Group("")
 	route.Use(middleware.Stats())
 	if os.Getenv("RATE_LIMIT_ENABLED") == "true" {
-		route.Use(middleware.RateLimit(RateLimitClient))
+		route.Use(middleware.RateLimit())
 		log.Println("Rate limiting enabled")
 	}
 	// Define routes
@@ -320,9 +315,6 @@ func main() {
 	if Client != nil {
 		Client.AddHook(utils.RedisTimingHook{Pool: "main"})
 	}
-	if RateLimitClient != nil {
-		RateLimitClient.AddHook(utils.RedisTimingHook{Pool: "ratelimit"})
-	}
 	// In-process micro-cache for /get. TTL of 250ms bounds staleness to a
 	// quarter second — invisible for counter semantics — while collapsing
 	// the hot-key concurrent reads into one Redis call. TTL<=0 disables.
@@ -339,7 +331,7 @@ func main() {
 	utils.InitGetCache(getCacheTTL, getCacheMax)
 	log.Printf("GetCache: ttl=%s max=%d enabled=%t", getCacheTTL, getCacheMax, utils.GetCacheV.Enabled())
 
-	utils.InitPrometheus(ctx, getEnv("METRICS_ADDR", ":9091"), Client, RateLimitClient)
+	utils.InitPrometheus(ctx, getEnv("METRICS_ADDR", ":9091"), Client)
 	startPprofServer(ctx)
 
 	r := CreateRouter()
@@ -358,6 +350,9 @@ func main() {
 		// above them on a shared proxy connection.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
 	}
+	// Shutdown waits for requests in progress, and streams never finish on
+	// their own.
+	srv.RegisterOnShutdown(utils.CloseAllStreams)
 	fmt.Println("Listening on port " + getEnv("PORT", "8080"))
 
 	go func() {
@@ -370,39 +365,22 @@ func main() {
 	<-ctx.Done()
 	log.Println("Shutdown signal received")
 
-	// Signal StatsManager to save and wait for completion
-	log.Println("Signaling stats manager to save data...")
-	utils.ServerClose <- true
+	// Stop accepting and let requests in progress finish. Fly kills the
+	// process 5 seconds after SIGTERM, so leave time to save the stats.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Some requests did not finish in time: %v", err)
+	}
 
-	// Wait for the response on the same channel
-	log.Println("Waiting for stats manager to complete...")
-	<-utils.ServerClose
-	log.Println("Stats saving confirmed complete")
+	utils.StatsManager.Save()
 
-	// Now close Redis connections
+	// Nothing uses Redis any more.
 	log.Println("Closing Redis connections...")
 	if Client != nil {
 		if err := Client.Close(); err != nil {
 			log.Printf("Error closing Redis client: %v", err)
 		}
-	}
-	if RateLimitClient != nil {
-		if err := RateLimitClient.Close(); err != nil {
-			log.Printf("Error closing Redis rate limit client: %v", err)
-		}
-	}
-
-	// Shut down the HTTP server
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatal("Server Shutdown:", err)
-	}
-
-	<-shutdownCtx.Done()
-	if errors.Is(shutdownCtx.Err(), context.DeadlineExceeded) {
-		log.Println("Shutdown timeout of 5 seconds exceeded")
 	}
 	log.Println("Server exiting")
 }
