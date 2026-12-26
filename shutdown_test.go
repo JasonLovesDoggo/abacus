@@ -36,8 +36,11 @@ func TestShutdown(t *testing.T) {
 	require.NoError(t, srv.Start())
 	t.Cleanup(func() { _ = srv.Process.Kill() })
 	base := "http://127.0.0.1:" + port
+	// Reusing connections can leave a spare one open. The server then waits for
+	// its first request while shutting down.
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	hit := func() error {
-		resp, err := http.Get(base + "/hit/shutdown/key")
+		resp, err := client.Get(base + "/hit/shutdown/key")
 		if err == nil {
 			err = resp.Body.Close()
 		}
@@ -45,7 +48,7 @@ func TestShutdown(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return hit() == nil }, 15*time.Second, 50*time.Millisecond)
 
-	stream, err := http.Get(base + "/stream/shutdown/key")
+	stream, err := client.Get(base + "/stream/shutdown/key")
 	require.NoError(t, err)
 	defer stream.Body.Close()
 	_, err = bufio.NewReader(stream.Body).ReadString('\n')
