@@ -1,0 +1,223 @@
+// Copyright 2012 The Freetype-Go Authors. Adapted for advances only. See FTL.txt.
+namespace badge
+
+@derive(Copy)
+priv struct Point {
+    x: i32 = 0
+    y: i32 = 0
+    flags: i32 = 0
+}
+
+@derive(Copy)
+priv struct Node {
+    cur: Point = Point {}
+    old: Point = Point {}
+    units: Point = Point {}
+}
+
+@derive(Copy)
+priv struct Direction {
+    x: i32 = 16384
+    y: i32 = 0
+}
+
+priv struct State {
+    pv: Direction = Direction {}
+    fv: Direction = Direction {}
+    dv: Direction = Direction {}
+    rp0: i32 = 0
+    rp1: i32 = 0
+    rp2: i32 = 0
+    zp0: i32 = 1
+    zp1: i32 = 1
+    zp2: i32 = 1
+    cut_in: i32 = 68
+    width_cut_in: i32 = 0
+    single: i32 = 0
+    delta_base: i32 = 9
+    delta_shift: i32 = 3
+    minimum: i32 = 64
+    loops: i32 = 1
+    period: i32 = 64
+    phase: i32 = 0
+    threshold: i32 = 32
+    super45: bool = false
+    flip: bool = true
+}
+
+priv struct Hinter {
+    scale: i32
+    em: i32
+    stack: Vec<i32>
+    store: Vec<i32>
+    functions: Map<i32, Span> = Map.new()
+    gs: State = State {}
+    initial: State = State {}
+    twilight: Vec<Node>
+    points: Vec<Node> = []
+    ends: Vec<u64> = []
+    start: u64 = 0
+    contour: u64 = 0
+    cvt: Vec<i32> = []
+    metrics_set: bool = false
+    phantom: [Point; 4] = [Point {}, Point {}, Point {}, Point {}]
+}
+
+priv fn prepare(f: Font, scale: i32, first: bool) -> Hinter fails { NotFound } {
+    let h = Hinter {
+        scale, em: f.em
+        stack: Vec.with_capacity(f.stack)
+        store: Vec.filled(f.storage, 0)
+        twilight: Vec.filled(f.twilight, Node {})
+    }
+    for i in 0..(f.cvt.end - f.cvt.at) / 2 {
+        h.cvt.push(scaled(f.em, scale, signed(f.data, f.cvt.at + 2 * i)))
+    }
+    run(mut h, f.data, f.fpgm)?
+    run(mut h, f.data, f.prep)?
+    // The CVT program cannot change these defaults.
+    h.initial = State {
+        pv: Direction {}, fv: Direction {}, dv: Direction {}
+        rp0: 0, rp1: 0, rp2: 0, zp0: 1, zp1: 1, zp2: 1, loops: 1
+        ..h.gs.clone()
+    }
+    if !first {
+        for p in mut h.twilight { p = Node {} }
+    }
+    h
+}
+
+@overflow(wrap)
+priv fn snap(g: State, x: i32) -> i32 {
+    if g.period == 0 { return x }
+    let v = (if x < 0 { -x } else { x }) - g.phase + g.threshold
+    let r = if g.super45 { v / g.period * g.period } else { v & -g.period }
+    let result = (if x != 0 && r < 0 { 0 } else { r }) + g.phase
+    if x < 0 { -result } else { result }
+}
+
+priv fn rounding(mut g: State, period: i32, phase: i32, threshold: i32) {
+    g.period = period
+    g.phase = phase
+    g.threshold = threshold
+    g.super45 = false
+}
+
+priv fn nearest(v: f64) -> i32 {
+    (if v >= 0.0 { v + 0.5 } else { v - 0.5 }).to_i32()
+}
+
+priv fn direction(x: i32, y: i32, turn: bool) -> Direction {
+    let dx = x.to_i16().to_f64()
+    let dy = y.to_i16().to_f64()
+    if dx == 0.0 && dy == 0.0 { return Direction {} }
+    let factor = 16384.0 / (dx * dx + dy * dy).sqrt()
+    if turn { Direction { x: nearest(-dy * factor), y: nearest(dx * factor) } }
+    else { Direction { x: nearest(dx * factor), y: nearest(dy * factor) } }
+}
+
+priv fn line(a: Point, b: Point, turn: bool) -> Direction {
+    direction(a.x.wrapping_sub(b.x), a.y.wrapping_sub(b.y), turn)
+}
+
+@overflow(wrap)
+priv fn mul_div(x: i64, y: i64, divisor: i64) -> i64 fails { NotFound } {
+    if divisor == 0 || divisor == std.i64.MIN { fail NotFound {} }
+    let z = if divisor < 0 { -divisor } else { divisor }
+    let xy = if divisor < 0 { -x * y } else { x * y }
+    (if xy >= 0 { xy + z / 2 } else { xy - z / 2 }) / z
+}
+
+priv fn between(p: Point, q: Point, v: Direction) -> i32 {
+    let sum = p.x.wrapping_sub(q.x).to_i64() * v.x.to_i64() + p.y.wrapping_sub(q.y).to_i64() * v.y.to_i64()
+    ((sum + (sum >> 63) + 8192) >> 14).to_i32()
+}
+
+priv fn node(h: Hinter, z: i32, i: i32) -> Node fails { NotFound } {
+    if i < 0 { fail NotFound {} }
+    if z == 0 { return h.twilight.get(i.to_u64())? }
+    if z != 1 { fail NotFound {} }
+    h.points.get(h.start + i.to_u64())?
+}
+
+priv fn put(mut h: Hinter, z: i32, i: i32, p: Node) fails { NotFound } {
+    if i < 0 { fail NotFound {} }
+    if z == 0 { h.twilight.set(i.to_u64(), p)? }
+    else { h.points.set(h.start + i.to_u64(), p)? }
+}
+
+@overflow(wrap)
+priv fn shift(mut h: Hinter, zone: i32, i: i32, d: i32, touch: bool) fails { NotFound } {
+    let p = node(h, zone, i)?
+    let fv = h.gs.fv
+    let pv = h.gs.pv
+    let dot = (fv.x.to_i64() * pv.x.to_i64() + fv.y.to_i64() * pv.y.to_i64()) >> 14
+    if fv.x != 0 {
+        p.cur.x += if fv.x == 16384 && pv.x == 16384 { d } else { mul_div(fv.x.to_i64(), d.to_i64(), dot)?.to_i32() }
+        if touch { p.cur.flags |= 64 }
+    }
+    if fv.y != 0 {
+        p.cur.y += if fv.y == 16384 && pv.y == 16384 { d } else { mul_div(fv.y.to_i64(), d.to_i64(), dot)?.to_i32() }
+        if touch { p.cur.flags |= 128 }
+    }
+    put(mut h, zone, i, p)?
+}
+
+priv fn axis(p: Point, y: bool) -> i32 {
+    if y { p.y } else { p.x }
+}
+
+@overflow(wrap)
+priv fn interpolate(mut points: Vec<Node>, y: bool, start: u64, end: u64, a: Node, b: Node) fails { NotFound } {
+    if start >= end { return }
+    let swap = axis(a.units, y) > axis(b.units, y)
+    let l = if swap { b } else { a }
+    let r = if swap { a } else { b }
+    let units = axis(r.units, y) - axis(l.units, y)
+    let x = axis(l.cur, y)
+    let dx = axis(r.cur, y) - x
+    let left = axis(l.old, y)
+    let right = axis(r.old, y)
+    for i in start..end {
+        let p = points[i]
+        let old = axis(p.old, y)
+        let v = if old <= left { old + x - left }
+        else if units == 0 || old >= right { old + axis(r.cur, y) - right }
+        else {
+            let scale = mul_div(dx.to_i64(), 65536, units.to_i64())?
+            let n = (axis(p.units, y) - axis(l.units, y)).to_i64() * scale
+            x + ((if n >= 0 { n + 32768 } else { n - 32768 }) / 65536).to_i32()
+        }
+        if y { p.cur.y = v } else { p.cur.x = v }
+        points.items.set(i, p)
+    }
+}
+
+// Walk the touched points in contour order, then interpolate across the seam.
+priv fn iup(mut h: Hinter, y: bool) fails { NotFound } {
+    let mask: i32 = if y { 128 } else { 64 }
+    let start = h.start
+    for k in h.contour..h.ends.len() {
+        let end = h.ends[k]
+        if end > h.points.len() { fail NotFound {} }
+        let first = end
+        let last = end
+        for i in start..end {
+            if h.points[i].cur.flags & mask == 0 { continue }
+            if first == end { first = i }
+            else {
+                let a = h.points[last]
+                let b = h.points[i]
+                interpolate(mut h.points, y, last + 1, i, a, b)?
+            }
+            last = i
+        }
+        if first < end {
+            let a = h.points[last]
+            let b = h.points[first]
+            interpolate(mut h.points, y, last + 1, end, a, b)?
+            interpolate(mut h.points, y, start, first, a, b)?
+        }
+        start = end
+    }
+}

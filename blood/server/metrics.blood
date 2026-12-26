@@ -1,0 +1,156 @@
+namespace abacus
+
+priv const METHODS: [str; 8] = ["GET", "POST", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE", "OTHER"]
+priv const BOUNDS: [u64; 20] = [
+    100000, 194209, 377171, 732501, 1422584, 2762788, 5365586, 10420457, 20237474, 39303014,
+    76330023, 148239839, 287895234, 559118698, 1085859302, 2108837403, 4095553802, 7953937521,
+    15447269197, 29999999999,
+]
+priv const LABELS: [str; 20] = [
+    "0.0001", "0.00019420908392894573", "0.0003771716828052028", "0.0007325016700153732",
+    "0.0014225847831010852", "0.0027627888753731966", "0.005365586965753107", "0.010420457293600024",
+    "0.020237474651107614", "0.039303014130268696", "0.07633002369885893", "0.1482398397883011",
+    "0.2878952348705963", "0.5591186983172718", "1.0858593020774192", "2.1088374033217994",
+    "4.0955538025422324", "7.953937521734371", "15.447269197241008", "29.99999999999997",
+]
+
+pub struct Histogram {
+    buckets: [u64; 20] = [0; 20]
+    count: u64 = 0
+    sum: u64 = 0
+    errors: u64 = 0
+}
+
+pub struct Metrics {
+    pending: Vec<u64> = Vec.filled(18, 0)
+    seen: Vec<bool> = Vec.filled(18, false)
+    requests: Vec<Histogram> = Vec.filled(720, Histogram {})
+    commands: Vec<Histogram> = Vec.filled(8, Histogram {})
+    hits: u64 = 0
+    misses: u64 = 0
+    evicted: u64 = 0
+    sockets: u64 = 0
+}
+
+pub fn observe(mut h: Histogram, ns: u64, failed: bool) {
+    for i in 0..20 {
+        if ns <= BOUNDS[i] {
+            h.buckets[i] += 1
+            break
+        }
+    }
+    h.count += 1
+    h.sum = h.sum.wrapping_add(ns)
+    if failed { h.errors += 1 }
+}
+
+pub fn access(mut a: App, c: Call, status: u64) {
+    if c.ip.is_empty() { return }
+    let ns = std.perf.now_ns() - c.start
+    if c.route != HEALTH && c.route != STREAM {
+        let method: u64 = 7
+        for i in 0..7 {
+            if METHODS[i] == c.method {
+                method = i
+                break
+            }
+        }
+        observe(mut a.metrics.requests[c.route * 40 + method * 5 + status / 100 - 1], ns, false)
+    }
+    if a.log.len() > 262144 { return }
+    let step: u64 = if ns > 60000000000 { 10000000000 } else if ns > 1000000000 { 10000000 } else if ns > 1000000 { 10000 } else { 1 }
+    let took = duration(ns / step * step)
+    a.log.push_str(a.stamp)
+    a.log.push_u64(status)
+    a.log.push_str(" | ")
+    for _ in took.len()..8 { a.log.push_byte(' ') }
+    a.log.push_str(took)
+    a.log.push_str(" | ")
+    for _ in c.ip.len()..15 { a.log.push_byte(' ') }
+    a.log.push_str(c.ip)
+    a.log.push_str(" | ")
+    a.log.push_str(c.method)
+    for _ in c.method.len()..7 { a.log.push_byte(' ') }
+    a.log.push_str("  ")
+    if c.raw.is_empty() || !std.text.ascii_lower_str(c.raw).contains("token") && !c.raw.contains("%") {
+        a.log.push_str(std.json.encode(c.target))
+    } else {
+        let sep = c.target.len() - c.raw.len()
+        a.log.push_str(std.json.encode("${c.target[0..sep]}[redacted]"))
+    }
+    a.log.push_byte('\n')
+}
+
+priv fn histogram(mut out: str, h: Histogram, name: str, labels: str) {
+    let total: u64 = 0
+    for i in 0..20 {
+        total += h.buckets[i]
+        out.push("${name}_bucket{$labels,le=\"${LABELS[i]}\"} $total\n")
+    }
+    out.push("${name}_bucket{$labels,le=\"+Inf\"} ${h.count}\n")
+    out.push("${name}_sum{$labels} ${fraction(h.sum, 1000000000)}\n")
+    out.push("${name}_count{$labels} ${h.count}\n")
+}
+
+priv fn metric(mut out: str, name: str, kind: str, val: u64) {
+    out.push("# TYPE $name $kind\n$name $val\n")
+}
+
+priv fn process(mut out: str) needs { std.sys.Fs } {
+    let stat = std.sys.Fs.read_text("/proc/self/stat") ?? ""
+    let rest = stat.rsplit_once(")") catch { std.NotFound {} => return }
+    let f = rest.after.split_whitespace()
+    if f.len() < 22 { return }
+    let ticks = (std.num.parse_u64(f[11]) ?? 0).wrapping_add(std.num.parse_u64(f[12]) ?? 0)
+    out.push("# TYPE process_cpu_seconds_total counter\nprocess_cpu_seconds_total ${fraction(ticks, 100)}\n")
+    metric(mut out, "process_resident_memory_bytes", "gauge", (std.num.parse_u64(f[21]) ?? 0).wrapping_mul(4096))
+    metric(mut out, "process_virtual_memory_bytes", "gauge", std.num.parse_u64(f[20]) ?? 0)
+    let system = std.sys.Fs.read_text("/proc/stat") ?? ""
+    for line in system.lines() {
+        if line.starts_with("btime ") {
+            let boot = std.num.parse_u64(line[6..line.len()]) ?? 0
+            metric(mut out, "process_start_time_seconds", "gauge", boot.wrapping_add((std.num.parse_u64(f[19]) ?? 0) / 100))
+        }
+    }
+    let files = std.sys.Fs.list("/proc/self/fd") ?? []
+    metric(mut out, "process_open_fds", "gauge", files.len())
+}
+
+pub fn render_metrics(a: App) -> str needs { std.sys.Fs } {
+    let out = "# TYPE abacus_http_request_duration_seconds histogram\n"
+    for i in 0..720 {
+        if a.metrics.requests[i].count != 0 {
+            let labels = "method=\"${METHODS[i / 5 % 8]}\",route=\"${ROUTES[i / 40]}\",status=\"${i % 5 + 1}xx\""
+            histogram(mut out, a.metrics.requests[i], "abacus_http_request_duration_seconds", labels)
+        }
+    }
+    out.push("# TYPE abacus_redis_cmd_duration_seconds histogram\n")
+    for i in 0..8 {
+        if a.metrics.commands[i].count != 0 {
+            histogram(mut out, a.metrics.commands[i], "abacus_redis_cmd_duration_seconds", "cmd=\"${COMMANDS[i]}\",pool=\"main\"")
+        }
+    }
+    out.push("# TYPE abacus_redis_cmd_errors_total counter\n")
+    for i in 0..8 {
+        if a.metrics.commands[i].errors != 0 {
+            out.push("abacus_redis_cmd_errors_total{cmd=\"${COMMANDS[i]}\",pool=\"main\"} ${a.metrics.commands[i].errors}\n")
+        }
+    }
+    metric(mut out, "abacus_sse_clients_total", "gauge", a.hub.count)
+    metric(mut out, "abacus_sse_keys_tracked", "gauge", a.hub.keys.len())
+    metric(mut out, "abacus_sse_message_queue_depth", "gauge", 0)
+    metric(mut out, "abacus_sse_client_drops_total", "counter", 0)
+    metric(mut out, "abacus_sse_message_drops_total", "counter", a.hub.skipped)
+    metric(mut out, "abacus_get_cache_hits_total", "counter", a.metrics.hits)
+    metric(mut out, "abacus_get_cache_misses_total", "counter", a.metrics.misses)
+    metric(mut out, "abacus_get_cache_evicted_total", "counter", a.metrics.evicted)
+    metric(mut out, "abacus_get_cache_size", "gauge", a.cache.len())
+    let seen: u64 = 0
+    for v in a.metrics.seen { if v { seen += 1 } }
+    metric(mut out, "abacus_stats_paths_tracked", "gauge", seen)
+    metric(mut out, "abacus_tasks", "gauge", a.metrics.sockets)
+    let connected: u64 = if ready(a.db) { 1 } else { 0 }
+    out.push("# TYPE abacus_redis_pool_total_conns gauge\nabacus_redis_pool_total_conns{pool=\"main\"} $connected\n")
+    process(mut out)
+    out
+}

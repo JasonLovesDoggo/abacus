@@ -1,0 +1,74 @@
+namespace abacus
+
+pub fn fraction(ns: u64, unit: u64) -> str {
+    let n = ns / unit
+    let rem = ns % unit
+    if rem == 0 { return "$n" }
+    let digits = "${unit + rem}"
+    let end = digits.len()
+    while end > 1 && digits.byte(end - 1) == '0' { end -= 1 }
+    "$n.${digits[1..end]}"
+}
+
+pub fn duration(ns: u64) -> str {
+    if ns == 0 { return "0s" }
+    if ns < 1000 { return "${ns}ns" }
+    if ns < 1_000_000 { return "${fraction(ns, 1000)}µs" }
+    if ns < 1_000_000_000 { return "${fraction(ns, 1_000_000)}ms" }
+    let minutes = ns / 60_000_000_000
+    let text = ""
+    if minutes >= 60 { text.push("${minutes / 60}h") }
+    if minutes > 0 { text.push("${minutes % 60}m") }
+    text.push("${fraction(ns % 60_000_000_000, 1_000_000_000)}s")
+    text
+}
+
+pub fn quote(s: str) -> str {
+    std.json.encode(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        .replace(" ", "\\u2028").replace(" ", "\\u2029")
+}
+
+pub fn javascript(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        if c == '\\' || c == '"' || c == '\'' {
+            out.push_byte('\\')
+            out.push_byte(c.to_u8())
+        } else if c < 32 || (c >= 127 && c < 160) || c == '<' || c == '>' || c == '&' || c == '=' || c == 8232 || c == 8233 {
+            out.push_str("\\u")
+            out.push_hex(c.to_u64(), 4, .Upper)
+        } else {
+            let _ = out.push_scalar(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn random_name() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(16)?
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        out.push_byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".byte(b.to_u64() % 64))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn uuid() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(16)?
+    let out = std.bytes.Bytes.with_capacity(36)
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push_byte('-') }
+        let b = bytes[i].to_u64()
+        if i == 6 { b = b % 16 + 64 }
+        if i == 8 { b = b % 64 + 128 }
+        out.push_hex(b, 2, .Lower)
+    }
+    out.to_str() ?? ""
+}
+
+test "wire formatting" {
+    assert duration(14515200000000000) == "4032h0m0s"
+    assert duration(2001) == "2.001µs"
+    assert javascript("a<b'\"=\n") == "a\\u003Cb\\'\\\"\\u003D\\u000A"
+    assert quote("a<b>") == "\"a\\u003cb\\u003e\""
+}

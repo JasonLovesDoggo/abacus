@@ -1,0 +1,179 @@
+// Copyright 2012 The Freetype-Go Authors. See FTL.txt.
+namespace badge
+
+@overflow(wrap)
+priv fn magnitude(x: i32) -> i32 { if x < 0 { -x } else { x } }
+
+@overflow(wrap)
+priv fn single_width(g: State, d: i32) -> i32 {
+    if magnitude(d - g.single) >= g.width_cut_in { d }
+    else if d < 0 { -g.single } else { g.single }
+}
+
+// MDRP and MIRP share the reference update and the minimum-distance rule.
+@overflow(wrap)
+priv fn relative(mut h: Hinter, op: u8) fails { NotFound } {
+    let g = h.gs.clone()
+    let indirect = op >= 0xe0
+    let cvt = if indirect { h.stack.pop()? } else { 0 }
+    let i = h.stack.pop()?
+    let p = node(h, g.zp1, i)?
+    let q = node(h, g.zp0, g.rp0)?
+    let cur = between(p.cur, q.cur, g.pv)
+    let old = between(p.old, q.old, g.dv)
+    let d = old
+    if indirect {
+        if g.zp1 == 0 { fail NotFound {} }
+        d = single_width(g, h.cvt.get(cvt.to_u64()) ?? 0)
+        if g.flip && old ^ d < 0 { d = -d }
+        if op & 4 != 0 && g.zp0 == g.zp1 && magnitude(d - old) > g.cut_in { d = old }
+    } else {
+        if g.zp0 != 0 && g.zp1 != 0 {
+            old = scaled(h.em, h.scale, between(p.units, q.units, g.dv))
+        }
+        old = single_width(g, old)
+        d = old
+    }
+    if op & 4 != 0 { d = snap(g, d) }
+    if op & 8 != 0 { d = if old >= 0 { std.num.max(d, g.minimum) } else { std.num.min(d, -g.minimum) } }
+    h.gs.rp1 = g.rp0
+    h.gs.rp2 = i
+    if op & 16 != 0 { h.gs.rp0 = i }
+    shift(mut h, g.zp1, i, d - cur, true)?
+}
+
+@overflow(wrap)
+priv fn absolute(mut h: Hinter, op: u8) fails { NotFound } {
+    let g = h.gs.clone()
+    let indirect = op >= 0x3e
+    let index = if indirect { h.stack.pop()? } else { 0 }
+    let i = h.stack.pop()?
+    let p = node(h, g.zp0, i)?
+    let d = h.cvt.get(index.to_u64()) ?? 0
+    if indirect && g.zp0 == 0 {
+        p.old.x = ((d.to_i64() * g.fv.x.to_i64()) >> 14).to_i32()
+        p.old.y = ((d.to_i64() * g.fv.y.to_i64()) >> 14).to_i32()
+        p.cur = p.old
+        put(mut h, g.zp0, i, p)?
+    }
+    let old = between(p.cur, Point {}, g.pv)
+    if !indirect || (op & 1 != 0 && magnitude(d - old) > g.cut_in) { d = old }
+    if op & 1 != 0 { d = snap(g, d) }
+    shift(mut h, g.zp0, i, d - old, true)?
+    h.gs.rp0 = i
+    h.gs.rp1 = i
+}
+
+@overflow(wrap)
+priv fn delta(mut h: Hinter, op: u8) fails { NotFound } {
+    let count = h.stack.pop()?
+    let offset: i32 = match op { 0x71 | 0x74 => 16, 0x72 | 0x75 => 32, _ => 0 }
+    if count < 0 || count.to_u64() * 2 > h.stack.len() { fail NotFound {} }
+    for _ in 0..count.to_u64() {
+        let target = h.stack.pop()?
+        let arg = h.stack.pop()?
+        if (h.scale + 32) >> 6 != ((arg & 240) >> 4) + offset + h.gs.delta_base { continue }
+        let b = (arg & 15) - 8
+        if b >= 0 { b += 1 }
+        if h.gs.delta_shift < 0 || h.gs.delta_shift >= 32 { fail NotFound {} }
+        b = b * 64 / (1 << h.gs.delta_shift)
+        if op >= 0x73 {
+            let v = h.cvt.get(target.to_u64())?
+            h.cvt.set(target.to_u64(), v + b)?
+        } else { shift(mut h, h.gs.zp0, target, b, true)? }
+    }
+}
+
+priv fn original(p: Node, twilight: bool) -> Point {
+    if twilight { p.old } else { p.units }
+}
+
+@overflow(wrap)
+priv fn move_points(mut h: Hinter, op: u8) fails { NotFound } {
+    let g = h.gs.clone()
+    let z = if op & 1 == 0 { g.zp1 } else { g.zp0 }
+    let ref_id = if op & 1 == 0 { g.rp2 } else { g.rp1 }
+    let d: i32 = 0
+    if op < 0x38 {
+        let p = node(h, z, ref_id)?
+        d = between(p.cur, p.old, g.pv)
+    } else if op == 0x38 { d = h.stack.pop()? }
+    if op >= 0x34 && op <= 0x37 {
+        let k = h.stack.pop()?
+        let lo: u64 = 0
+        let hi = if g.zp2 == 0 { h.twilight.len() } else { h.points.len() - h.start - 4 }
+        if op < 0x36 {
+            if g.zp2 == 0 || k < 0 { fail NotFound {} }
+            let j = h.contour + k.to_u64()
+            hi = h.ends.get(j)? - h.start
+            if k > 0 { lo = h.ends[j - 1] - h.start }
+        }
+        if hi > h.points.len() + h.twilight.len() { fail NotFound {} }
+        for j in lo..hi {
+            if z != g.zp2 || j.to_i32() != ref_id { shift(mut h, g.zp2, j.to_i32(), d, op < 0x36)? }
+        }
+        return
+    }
+    let twilight = g.zp0 == 0 || g.zp1 == 0 || g.zp2 == 0
+    let old_range: i32 = 0
+    let cur_range: i32 = 0
+    if op == 0x39 {
+        let p = node(h, g.zp0, g.rp1)?
+        let q = node(h, g.zp1, g.rp2)?
+        old_range = between(original(q, twilight), original(p, twilight), g.dv)
+        cur_range = between(q.cur, p.cur, g.pv)
+    }
+    if g.loops.to_u64() > h.stack.len() { fail NotFound {} }
+    h.gs.loops = 1
+    for _ in 0..g.loops.to_u64() {
+        let i = h.stack.pop()?
+        if op == 0x39 {
+            let ref_point = node(h, g.zp0, g.rp1)?
+            let p = node(h, g.zp2, i)?
+            let old = between(original(p, twilight), original(ref_point, twilight), g.dv)
+            let cur = between(p.cur, ref_point.cur, g.pv)
+            let target = if old_range == 0 { -old } else { mul_div(old.to_i64(), cur_range.to_i64(), old_range.to_i64())?.to_i32() }
+            shift(mut h, g.zp2, i, target - cur, true)?
+        } else if op == 0x3c {
+            let ref_point = node(h, g.zp0, g.rp0)?
+            let p = node(h, g.zp1, i)?
+            let dist = between(p.cur, ref_point.cur, g.pv)
+            shift(mut h, g.zp1, i, -dist, true)?
+        } else if op == 0x80 {
+            let p = node(h, 1, i)?
+            p.cur.flags ^= 1
+            put(mut h, 1, i, p)?
+        } else { shift(mut h, g.zp2, i, d, true)? }
+    }
+}
+
+@overflow(wrap)
+priv fn intersect(mut h: Hinter) fails { NotFound } {
+    let g = h.gs.clone()
+    let j = h.stack.pop()?
+    let i = h.stack.pop()?
+    let b1 = node(h, g.zp0, j)?.cur
+    let b0 = node(h, g.zp0, i)?.cur
+    let l = h.stack.pop()?
+    let k = h.stack.pop()?
+    let a1 = node(h, g.zp1, l)?.cur
+    let a0 = node(h, g.zp1, k)?.cur
+    let id = h.stack.pop()?
+    let p = node(h, g.zp2, id)?
+    let bx = (b1.x - b0.x).to_i64()
+    let by = (b1.y - b0.y).to_i64()
+    let ax = (a1.x - a0.x).to_i64()
+    let ay = (a1.y - a0.y).to_i64()
+    let disc = mul_div(ax, -by, 64)? + mul_div(ay, bx, 64)?
+    let dot = mul_div(ax, bx, 64)? + mul_div(ay, by, 64)?
+    if 19 * disc.abs() > dot.abs() {
+        let v = mul_div((b0.x - a0.x).to_i64(), -by, 64)? + mul_div((b0.y - a0.y).to_i64(), bx, 64)?
+        p.cur.x = a0.x + mul_div(v, ax, disc)?.to_i32()
+        p.cur.y = a0.y + mul_div(v, ay, disc)?.to_i32()
+    } else {
+        p.cur.x = (a0.x + a1.x + b0.x + b1.x) / 4
+        p.cur.y = (a0.y + a1.y + b0.y + b1.y) / 4
+    }
+    p.cur.flags |= 192
+    put(mut h, g.zp2, id, p)?
+}

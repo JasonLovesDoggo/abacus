@@ -1,0 +1,53 @@
+namespace abacus
+
+/// Each slot holds just the last combination of lengths, reset and clock.
+/// Only known non-streaming header sets are eligible.
+pub struct Prepared {
+    fields: Vec<http.H2Field> = []
+    block: std.bytes.Bytes = std.bytes.Bytes.new()
+    bytes: u64 = 0
+    date: i64 = 0
+    reset: i64 = 0
+    retry: i64 = 0
+    size: u64 = 0
+}
+
+priv fn prepare(mut p: Prepared, c: Call, code: u64, size: u64, second: i64, date: str, svg: bool) {
+    if p.date == second && p.reset == c.reset && p.retry == c.retry && p.size == size && !p.fields.is_empty() { return }
+    p.date = second
+    p.reset = c.reset
+    p.retry = c.retry
+    p.size = size
+    p.fields.clear()
+    p.fields.push(http.H2Field.new(":status", "$code"))
+    p.fields.push(http.H2Field.new("content-type", if svg { "image/svg+xml" } else { JSON }))
+    p.fields.push(http.H2Field.new("content-length", "$size"))
+    if c.reset != 0 {
+        p.fields.push(http.H2Field.new("ratelimit-policy", "30;w=10"))
+        p.fields.push(http.H2Field.new("ratelimit-remaining", "${c.remaining}"))
+        p.fields.push(http.H2Field.new("ratelimit-reset", "${c.reset}"))
+        if c.retry != 0 { p.fields.push(http.H2Field.new("retry-after", "${c.retry}")) }
+    }
+    if code == 200 {
+        p.block.clear()
+        http.hpack_encode_stateless(p.fields, mut p.block)
+        p.bytes = 0
+        for f in p.fields { p.bytes += 32 + f.name.len() + f.value.len() }
+    } else {
+        p.fields.push(http.H2Field.new("date", date))
+    }
+}
+
+pub fn fast_reply(mut a: App, mut s: Client, c: Call, r: Reply, svg: bool) fails { http.H2Error } {
+    let base: u64 = if svg { 96 } else if r.code == 429 { 64 } else if r.code == 404 { 32 } else { 0 }
+    let slot = base + (if c.reset == 0 { 31 } else { c.remaining })
+    let body: [u8] = if svg { a.badge_buffer.view_of() } else { r.body }
+    prepare(mut a.headers[slot], c, r.code, body.len(), a.second, a.date, svg)
+    if r.code == 200 {
+        s.h2[0].respond_preencoded_200(c.stream, a.headers[slot].block, a.headers[slot].bytes,
+            a.headers[slot].fields.len(), a.date, body, false, mut s.tx)?
+    } else {
+        s.h2[0].respond_head(c.stream, a.headers[slot].fields, false, mut s.tx)?
+        s.h2[0].respond_data(c.stream, body, true, mut s.tx)?
+    }
+}

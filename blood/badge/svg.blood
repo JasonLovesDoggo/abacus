@@ -1,0 +1,136 @@
+namespace badge
+
+priv fn decimal(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest_compact(mut s, x)
+    // Go switches to scientific notation at 1e6. Even after the signed
+    // 26.6 width wraps, the magnitude is below 1e8. Escape the exponent sign.
+    if x >= 1000000.0 || x <= -1000000.0 {
+        let sign: u64 = if x < 0.0 { 1 } else { 0 }
+        let point = s.find(".") ?? s.len()
+        let digits = s.replace(".", "")
+        let end = digits.len()
+        while end > sign + 1 && digits.byte(end - 1) == '0' { end -= 1 }
+        let out = digits[0..sign + 1].clone()
+        if end > sign + 1 {
+            out.push(".")
+            out.push(digits[sign + 1..end])
+        }
+        out.push(if point == sign + 7 { "e&#43;06" } else { "e&#43;07" })
+        return out
+    }
+    s
+}
+
+priv fn escape(mut out: std.bytes.Bytes, text: [u8]) {
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let replacement = match text[i] {
+            0 => "�"
+            34 => "&#34;"
+            38 => "&amp;"
+            39 => "&#39;"
+            43 => "&#43;"
+            60 => "&lt;"
+            62 => "&gt;"
+            _ => continue
+        }
+        out.push_bytes(text[start..i])
+        out.push_str(replacement)
+        start = i + 1
+    }
+    out.push_bytes(text[start..text.len()])
+}
+
+priv struct Baseline {
+    y: str
+    shadow: str
+}
+
+priv fn text_element(mut out: std.bytes.Bytes, indent: str, x: str, line: Baseline, text: [u8]) {
+    if !line.shadow.is_empty() {
+        out.push_str(indent)
+        out.push_str("<text x=\"")
+        out.push_str(x)
+        out.push_str("\" y=\"")
+        out.push_str(line.shadow)
+        out.push_str("\" fill=\"#010101\" fill-opacity=\".3\">")
+        escape(mut out, text)
+        out.push_str("</text>\n")
+    }
+    out.push_str(indent)
+    out.push_str("<text x=\"")
+    out.push_str(x)
+    out.push_str("\" y=\"")
+    out.push_str(line.y)
+    out.push_str("\">")
+    escape(mut out, text)
+    out.push_str("</text>\n")
+}
+
+priv fn dimensions(mut out: std.bytes.Bytes, width: str, height: str) {
+    out.push_str(" width=\"")
+    out.push_str(width)
+    out.push_str("\" height=\"")
+    out.push_str(height)
+    out.push_byte('"')
+}
+
+priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size: f64, bg: str, fg: str, left: [u8], right: [u8], lw: f64, rw: f64, height: f64, y: f64) {
+    let square = style == "flat-square" || style == "flat-square-simple"
+    let plastic = style == "plastic" || style == "plastic-simple"
+    let total = decimal(if simple { rw } else { lw + rw })
+    let h = decimal(height)
+    out.push_str("\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+    dimensions(mut out, total, h)
+    out.push_str(">\n")
+    if square { out.push_str("  <g>\n") }
+    else {
+        if plastic {
+            out.push_str("  <linearGradient id=\"gradient\" x2=\"0\" y2=\"100%\">\n    <stop offset=\"0%\" stop-color=\"#fff\" stop-opacity=\".7\"/>\n    <stop offset=\"100%\" stop-opacity=\".1\"/>\n  </linearGradient>\n")
+        } else {
+            out.push_str("  <linearGradient id=\"smooth\" x2=\"0\" y2=\"100%\">\n    <stop offset=\"0\" stop-color=\"#bbb\" stop-opacity=\".1\"/>\n    <stop offset=\"1\" stop-opacity=\".1\"/>\n  </linearGradient>\n")
+        }
+        out.push_str("  <mask id=\"round\">\n    <rect")
+        dimensions(mut out, total, h)
+        out.push_str(" rx=\"")
+        out.push_str(decimal(std.num.clamp(height * 0.15, 2.0, 5.0)))
+        out.push_str("\" fill=\"#fff\"/>\n  </mask>\n  <g mask=\"url(#round)\">\n")
+    }
+    out.push_str("    <rect")
+    if !simple {
+        let width = decimal(lw)
+        dimensions(mut out, width, h)
+        out.push_str(" fill=\"#555\"/>\n    <rect x=\"")
+        out.push_str(width)
+        out.push_byte('"')
+    }
+    dimensions(mut out, decimal(rw), h)
+    out.push_str(" fill=\"")
+    out.push_str(bg)
+    out.push_str("\"/>\n")
+    if !square {
+        out.push_str("    <rect")
+        dimensions(mut out, total, h)
+        out.push_str(if plastic { " fill=\"url(#gradient)\"/>\n" } else { " fill=\"url(#smooth)\"/>\n" })
+    }
+    out.push_str("  </g>\n  <g fill=\"")
+    out.push_str(fg)
+    out.push_str("\" text-anchor=\"middle\" font-family=\"")
+    out.push_str(font)
+    out.push_str("\" font-size=\"")
+    out.push_str(decimal(size))
+    out.push_str("\">\n")
+    let shadow = if square { "" } else { decimal(y - 1.0) }
+    let baseline = Baseline { y: decimal(y), shadow: move shadow }
+    if !simple {
+        out.push_str("    \n")
+        if !left.is_empty() {
+            text_element(mut out, "      ", decimal(lw / 2.0), baseline, left)
+            out.push_str("    \n")
+        }
+    }
+    let x = decimal(if simple { rw / 2.0 } else { lw + rw / 2.0 })
+    text_element(mut out, "    ", x, baseline, right)
+    out.push_str("  </g>\n</svg>\n")
+}

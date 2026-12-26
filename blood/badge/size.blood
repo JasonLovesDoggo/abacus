@@ -1,0 +1,75 @@
+namespace badge
+
+priv fn font_size(s: str) -> f64 {
+    let at: u64 = if s.starts_with("+") { 1 } else { 0 }
+    let hex = s.len() >= at + 2 && s.byte(at) == '0' && std.text.ascii_lower(s.byte(at + 1)) == 'x'
+    let x = if hex { hex_size(s, at + 2) }
+    else if s.contains("_") {
+        // Go permits separators only between digits in a decimal literal.
+        for i in 0..s.len() {
+            if s.byte(i) == '_' && (i == 0 || i + 1 == s.len() || !std.text.is_ascii_digit(s.byte(i - 1)) || !std.text.is_ascii_digit(s.byte(i + 1))) {
+                return 11.0
+            }
+        }
+        std.num.parse_f64(s.replace("_", "")) ?? 11.0
+    } else { std.num.parse_f64(s) ?? 11.0 }
+    if x.is_nan() && s.len() == 3 { return x }
+    if x > 3.0 && x <= 512.0 { x } else { 11.0 }
+}
+
+// strconv.ParseFloat also accepts hexadecimal literals with a binary exponent.
+// Retain at least 57 significant bits and a sticky bit before rounding once.
+priv fn hex_size(s: str, start: u64) -> f64 {
+    let at = start
+    let mantissa: u64 = 0
+    let power: i64 = 0
+    let point = false
+    let sticky = false
+    while at < s.len() {
+        let c = std.text.ascii_lower(s.byte(at))
+        if c == 'p' { break }
+        if c == '.' {
+            if point { return 11.0 }
+            point = true
+        } else if c == '_' {
+            if at + 1 == s.len() || !std.text.is_ascii_hexdigit(s.byte(at + 1)) || (at > start && !std.text.is_ascii_hexdigit(s.byte(at - 1))) { return 11.0 }
+        } else {
+            if !std.text.is_ascii_hexdigit(c) { return 11.0 }
+            let digit = if c <= '9' { c - '0' } else { c - 'a' + 10 }
+            if mantissa < 1 << 56 { mantissa = (mantissa << 4) | digit.to_u64() }
+            else {
+                sticky = sticky || digit != 0
+                power += 4
+            }
+            if point { power -= 4 }
+        }
+        at += 1
+    }
+    if mantissa == 0 || at + 1 >= s.len() { return 11.0 }
+    at += 1
+    let negative = s.byte(at) == '-'
+    if negative || s.byte(at) == '+' { at += 1 }
+    if at == s.len() || !std.text.is_ascii_digit(s.byte(at)) { return 11.0 }
+    let exponent: i64 = 0
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == '_' {
+            if at + 1 == s.len() || !std.text.is_ascii_digit(s.byte(at + 1)) { return 11.0 }
+        } else if std.text.is_ascii_digit(c) {
+            if exponent < 10000 { exponent = exponent * 10 + (c - '0').to_i64() }
+        } else { return 11.0 }
+        at += 1
+    }
+    power += if negative { -exponent } else { exponent }
+    let bits = 64 - mantissa.leading_zeros()
+    if bits > 53 {
+        let cut = bits - 53
+        let half = 1u64 << (cut - 1)
+        let tail = mantissa & ((half << 1) - 1)
+        mantissa >>= cut
+        if tail > half || (tail == half && (sticky || mantissa & 1 != 0)) { mantissa += 1 }
+        power += cut.to_i64()
+    }
+    if power < -53 || power > 9 { return 11.0 }
+    mantissa.to_f64() * std.f64.from_bits((power + 1023).to_u64() << 52)
+}

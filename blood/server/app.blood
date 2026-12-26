@@ -1,0 +1,297 @@
+namespace abacus
+
+pub const JSON: str = "application/json; charset=utf-8"
+pub const GET_ERROR: str = "Failed to get data. Try again later."
+pub const TTL: str = "14515200"
+
+pub struct Headers {
+    method: str = ""
+    target: str = ""
+    host: str = ""
+    origin: str = ""
+    referer: str = ""
+    auth: str = ""
+    forwarded: str = ""
+    real: str = ""
+    client: str = ""
+}
+
+pub struct Call {
+    client: u64 = 0
+    stream: u32 = 0
+    start: u64 = 0
+    method: str = ""
+    target: str = ""
+    ip: str = ""
+    route: u64 = UNKNOWN
+    raw: str = ""
+    key: str = ""
+    token: str = ""
+    number: i64 = 0
+    invalid: str = ""
+    cors: bool = false
+    reset: i64 = 0
+    remaining: u64 = 0
+    retry: i64 = 0
+}
+
+pub struct Reply {
+    code: u64 = 200
+    mime: str = JSON
+    body: str = ""
+    location: str = ""
+    live: bool = false
+}
+
+pub fn error(code: u64, message: str) -> Reply {
+    Reply { code, body: "{\"error\":${quote(message)}}" }
+}
+
+pub fn reason(code: u64) -> str {
+    match code {
+        200 => "OK", 201 => "Created", 204 => "No Content",
+        301 => "Moved Permanently", 307 => "Temporary Redirect", 308 => "Permanent Redirect",
+        400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 409 => "Conflict",
+        413 => "Payload Too Large", 429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large", 501 => "Not Implemented",
+        503 => "Service Unavailable", _ => "Internal Server Error",
+    }
+}
+
+priv fn redirect(method: str, code: u64, move to: str) -> Reply {
+    let ascii = std.bytes.Bytes.new()
+    let bytes: [u8] = to
+    for b in bytes {
+        if b < 128 { ascii.push_byte(b) } else {
+            ascii.push_byte('%')
+            ascii.push_hex(b.to_u64(), 2, .Lower)
+        }
+    }
+    let r = Reply { code, mime: "", location: ascii.to_str() ?? "" }
+    if method == "GET" || method == "HEAD" { r.mime = "text/html; charset=utf-8" }
+    if method == "GET" {
+        let href = to.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&#34;")
+        r.body = "<a href=\"$href\">${reason(code)}</a>.\n\n"
+    }
+    r
+}
+
+@derive(Copy)
+pub struct Counter {
+    expires: u64 = 0
+    missing: bool = false
+    value: Option<i64> = .None
+}
+
+@derive(Copy)
+pub struct Window {
+    reset: i64
+    used: u64 = 0
+}
+
+pub struct App {
+    start: u64
+    now: u64
+    second: i64 = 0
+    date: str = ""
+    stamp: str = ""
+    shard: str
+    client_header: str
+    rate_limit: bool
+    ttl: u64
+    seed: std.crypto.SipKey
+    clients: std.SecureMap<str, Window>
+    cache: std.SecureMap<str, Counter>
+    metrics: Metrics
+    headers: Vec<Prepared> = Vec.filled(128, Prepared {})
+    badge_buffer: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1600)
+    badges: badge.Badges
+    svg: Vec<u8>
+    ico: Vec<u8>
+    log: std.bytes.Bytes = std.bytes.Bytes.new()
+    db: Database
+    hub: Hub
+    dirty: Vec<u64> = []
+    draining: bool = false
+}
+
+priv fn forwarded(raw: str) -> str {
+    if raw.is_empty() { return "" }
+    if !raw.contains(",") {
+        let .Ok(ip) = try std.sys.IpAddr.parse(raw.trim_view()) else { return "" }
+        return ip.text()
+    }
+    let first = ""
+    for part in raw.split(",") {
+        let ip = std.sys.IpAddr.parse(part.trim()) catch { std.Malformed { .. } => return "" }
+        if first.is_empty() { first = ip.text() }
+    }
+    first
+}
+
+priv fn client_ip(h: Headers, peer: str) -> str {
+    if !h.client.is_empty() {
+        let parsed = try std.sys.IpAddr.parse(h.client.trim())
+        if parsed is .Ok(ip) { return ip.text() }
+    }
+    let ip = forwarded(h.forwarded)
+    if !ip.is_empty() { return move ip }
+    let real = forwarded(h.real)
+    if !real.is_empty() { return move real }
+    peer.clone()
+}
+
+pub fn limit(mut clients: std.SecureMap<str, Window>, mut c: Call, now: i64) -> bool {
+    let slot = clients.index_of_str_opt(c.ip)
+    c.reset = now + 10
+    if slot.is_none() && clients.len() >= 200_000 {
+        c.remaining = 30
+        return false
+    }
+    let i = slot ?? clients.put(c.ip.clone(), Window { reset: c.reset })
+    let windows = clients.values_view_mut()
+    if windows[i].reset <= now { windows[i] = Window { reset: c.reset } }
+    c.reset = windows[i].reset
+    if windows[i].used >= 30 {
+        c.retry = c.reset - now
+        return true
+    }
+    windows[i].used += 1
+    windows[i].reset = now + 10
+    c.remaining = 30 - windows[i].used
+    false
+}
+
+pub fn value(n: i64, raw: str) -> Reply {
+    let body = "{\"value\":$n}"
+    let cb = query(raw, "callback") ?? ""
+    if cb.is_empty() { return Reply { body: move body } }
+    Reply { mime: "application/javascript; charset=utf-8", body: "${javascript(cb)}($body);" }
+}
+
+pub fn counter(mut a: App, c: Call, result: Counter) -> Reply {
+    if result.missing { return Reply { code: 404, body: "{\"error\":\"Key not found\"}" } }
+    let n = result.value ?? 0
+    if c.route == GET || c.route == HIT { return value(n, c.raw) }
+    if result.value.is_none() { return error(500, "Failed to get data. Invalid data format.") }
+    let label: Option<Vec<u8>> = .None
+    if query_bytes(c.raw, "text") is .Some(bytes) { label = .Some(std.bytes.Bytes.into_vec(move bytes)) }
+    let p = badge.Params {
+        bgcolor: query(c.raw, "bgcolor"), textcolor: query(c.raw, "textcolor"),
+        raw_text: move label, style: query(c.raw, "style"),
+        fontsize: query(c.raw, "fontsize"), font: query(c.raw, "font"),
+    }
+    a.badges.render_into(p, n, mut a.badge_buffer) catch {
+        e => {
+            if c.route == GET_BADGE { return error(500, "Failed to get SVG data.") }
+            return Reply { code: 500, body: "{\"error:\":${quote(e.text)}}" }
+        },
+    }
+    Reply { mime: "image/svg+xml" }
+}
+
+priv fn prepare_owner(mut c: Call) {
+    if c.route != UPDATE && c.route != SET { return }
+    let raw = query(c.raw, "value") ?? ""
+    if raw.is_empty() {
+        c.invalid = "value is required, please provide a number in the fmt of ?value=NEW_VALUE"
+    } else if integer(raw) is .Some(n) {
+        c.number = n
+        if c.route == UPDATE && n == 0 {
+            c.invalid = "changing value by 0 does nothing, please provide a non-zero value in the fmt of ?value=NEW_VALUE"
+        }
+    } else if c.route == UPDATE {
+        c.invalid = "value must be a number, this means no floats."
+    } else {
+        c.invalid = "value must be a number"
+    }
+}
+
+/// An empty result leaves the request with the database pipeline.
+pub fn dispatch(mut a: App, mut c: Call, h: Headers, peer: str, metrics: bool) -> Option<Reply> needs { std.sys.Random, std.sys.Fs } {
+    c.method = h.method.clone()
+    if metrics {
+        if h.target != "/metrics" && !h.target.starts_with("/metrics?") { return .Some(Reply { code: 404, mime: "" }) }
+        return .Some(Reply { mime: "text/plain; version=0.0.4; charset=utf-8", body: render_metrics(a) })
+    }
+    let sep = h.target.find("?") ?? h.target.len()
+    if sep < h.target.len() { c.raw = h.target[sep + 1..h.target.len()].clone() }
+    let decoded = decode(h.target[0..sep].clone(), false)
+    if decoded.is_none() {
+        return .Some(Reply { code: 400, mime: "text/plain; charset=utf-8", body: "400 Bad Request" })
+    }
+    let path = decoded ?? ""
+    let r = route(c.method, path)
+    if !r.redirect.is_empty() {
+        let to = escaped_path(r.redirect)
+        if sep < h.target.len() { to.push("?${c.raw}") }
+        return .Some(redirect(c.method, if c.method == "GET" { 301 } else { 307 }, move to))
+    }
+    c.route = r.id
+    c.target = path.clone()
+    if !c.raw.is_empty() { c.target.push("?${c.raw}") }
+    c.ip = client_ip(h, peer)
+    c.cors = !h.origin.is_empty() && h.origin != "http://${h.host}" && h.origin != "https://${h.host}"
+    if c.cors && c.method == "OPTIONS" { return .Some(Reply { code: 204, mime: "" }) }
+    if r.id == ICON { return .Some(Reply { mime: "image/vnd.microsoft.icon" }) }
+    if r.id == SVG { return .Some(Reply { mime: "image/svg+xml" }) }
+    if r.id != UNKNOWN {
+        a.metrics.pending[r.id] += 1
+        a.metrics.seen[r.id] = true
+        if a.rate_limit && limit(mut a.clients, mut c, a.second) {
+            return .Some(Reply { code: 429, body: "{\"error\":\"Too many requests. Try again in ${c.retry}s\"}" })
+        }
+    }
+    if r.id == DOCS || r.id == UNKNOWN { return .Some(redirect(c.method, 308, "https://jasoncameron.dev/abacus/")) }
+    if r.id == HEALTH {
+        return .Some(Reply { body: "{\"status\":\"ok\",\"uptime\":\"${duration(a.now - a.start)}\"}" })
+    }
+    if r.id == STATS { return .None }
+    let owner = r.id >= DELETE && r.id <= UPDATE
+    if owner {
+        if h.auth.starts_with("Bearer ") {
+            c.token = h.auth[7..h.auth.len()].clone()
+        } else {
+            c.token = query(c.raw, "token") ?? ""
+            if c.token.is_empty() {
+                return .Some(error(400, "Token is required, please provide a token in the format of a Bearer token header or ?token=ADMIN_TOKEN"))
+            }
+        }
+    }
+    if r.id == RANDOM {
+        r.ns = random_name() ?? ""
+        r.key = random_name() ?? ""
+        if r.ns.is_empty() || r.key.is_empty() { return .Some(error(500, "Failed to generate random string. Try again later.")) }
+    }
+    if r.key.contains("/") { return .Some(error(404, "Route not found. Use /create/:namespace/:key or /hit/:key instead.")) }
+    if r.key.is_empty() {
+        r.key = r.ns.clone()
+        r.ns = "default"
+    }
+    if r.ns.is_empty() || r.key.is_empty() {
+        return .Some(Reply { code: if owner || r.id == STREAM { 400 } else { 200 }, mime: "" })
+    }
+    let ns = resolve(r.ns, h.origin, h.referer) catch { e => return .Some(error(400, e.text)) }
+    let key = resolve(r.key, h.origin, h.referer) catch { e => return .Some(error(400, e.text)) }
+    c.key = "K:$ns:$key"
+    if owner { prepare_owner(mut c) }
+    if r.id != INFO && r.id != DELETE && c.invalid.is_empty() {
+        c.invalid = validate("namespace", ns)
+        if c.invalid.is_empty() { c.invalid = validate("key", key) }
+        if !owner && !c.invalid.is_empty() { return .Some(error(400, c.invalid)) }
+    }
+    if r.id == CREATE || r.id == RANDOM {
+        let initial = query(c.raw, "initializer") ?? "0"
+        let .Some(n) = integer(initial) else { return .Some(error(400, "initializer must be a number")) }
+        c.number = n
+        c.token = uuid() ?? ""
+        if c.token.is_empty() { return .Some(error(500, "Failed to create. Try again later.")) }
+    }
+    if r.id == GET || r.id == GET_BADGE {
+        if a.cache.get_cloned_str(c.key) is .Some(entry) && entry.expires >= a.now {
+            a.metrics.hits += 1
+            return .Some(counter(mut a, c, entry))
+        }
+    }
+    .None
+}

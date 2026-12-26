@@ -1,0 +1,282 @@
+namespace abacus
+
+pub const SAVE: u64 = 18
+pub const MAX_WAITERS: u64 = 50_000
+pub const MAX_QUEUE_BYTES: u64 = 16_777_216
+pub const COMMANDS: [str; 8] = ["incrby", "expire", "getex", "get", "set", "del", "eval", "pipeline"]
+
+pub struct Answer {
+    text: str = ""
+    number: i64 = 0
+    numeric: bool = false
+    nil: bool = false
+    failed: bool = false
+    overflow: bool = false
+}
+
+pub fn answer(v: redis.Value) -> Answer {
+    match v {
+        .Int(n) => Answer { number: n, numeric: true },
+        .Null => Answer { nil: true },
+        .Bulk(bytes) => Answer { text: std.text.from_utf8(bytes) ?? "" },
+        .SimpleString(s) => Answer { text: s.clone() },
+        .SimpleError(e) => Answer { failed: true, overflow: e.raw == "ERR increment or decrement would overflow" },
+        _ => Answer { failed: true },
+    }
+}
+
+pub struct Job {
+    kind: u64
+    at: u64
+    key: str = ""
+    calls: Vec<Call> = []
+    replies: Vec<Answer> = []
+    expected: u64 = 1
+    cmd: u64 = 7
+    counts: Vec<u64> = []
+    size: u64 = 0
+}
+
+pub struct Database {
+    addr: std.sys.SocketAddr
+    hello: std.bytes.Bytes
+    handshake: u64
+    fd: i32 = -1
+    connecting: bool = false
+    auth_left: u64 = 0
+    deadline: u64 = 0
+    backoff: u64 = 8_000_000
+    writable: bool = false
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    decoder: redis.Decoder = redis.Decoder.with_limits(redis.Limits {
+        max_bulk_len: 1_048_576, max_frame_bytes: 1_048_576, max_depth: 4, max_aggregate_len: 32,
+    })
+    // Serial numbers stay stable when completed jobs leave the map.
+    jobs: Map<u64, Job> = Map.new()
+    first: u64 = 0
+    sent: u64 = 0
+    next: u64 = 0
+    waiting: u64 = 0
+    bytes: u64 = 0
+    calls: Vec<Vec<Call>> = []
+    answers: Vec<Vec<Answer>> = []
+    hits: std.SecureMap<str, u64>
+    gets: std.SecureMap<str, u64>
+}
+
+pub fn ready(db: Database) -> bool {
+    db.fd >= 0 && !db.connecting && db.auth_left == 0
+}
+
+@derive(Copy)
+pub enum BatchMode { Cached, Uncached, Single }
+
+pub fn enqueue(mut db: Database, mut m: Metrics, move c: Call, mode: BatchMode) {
+    let single = mode is .Single
+    let cache = mode is .Cached
+    let kind = if c.route == HIT_BADGE { HIT } else if c.route == GET_BADGE { GET } else { c.route }
+    let size = call_size(c)
+    db.bytes += size
+    db.waiting += 1
+    let group: Option<u64> = .None
+    if kind == HIT && !single {
+        group = db.hits.get_cloned_str(c.key)
+    } else {
+        // A read, create or owner operation must stay between the hits around it.
+        let _ = db.hits.remove(c.key)
+        if kind == GET && cache { group = db.gets.get_cloned_str(c.key) }
+    }
+    if group is .Some(id) {
+        if db.jobs.index_of_opt(id) is .Some(i) {
+            let jobs = db.jobs.values_view_mut()
+            jobs[i].size += size
+            jobs[i].calls.push(move c)
+            if kind == GET { m.hits += 1 }
+            return
+        }
+    }
+    if kind == HIT && !single { db.hits.insert(c.key.clone(), db.next) }
+    if kind == GET {
+        m.misses += 1
+        if cache { db.gets.insert(c.key.clone(), db.next) }
+    }
+    let j = Job { kind, at: c.start, key: c.key.clone(), size }
+    j.calls = db.calls.pop() ?? Vec.with_capacity(1)
+    j.replies = db.answers.pop() ?? Vec.with_capacity(2)
+    j.calls.push(move c)
+    db.jobs.insert(db.next, move j)
+    db.next += 1
+}
+
+pub fn call_size(c: Call) -> u64 {
+    512 + c.target.len() + c.raw.len() + c.key.len() * 2 + c.token.len() + c.method.len()
+}
+
+pub fn save(mut a: App) {
+    if !ready(a.db) || a.db.jobs.len() >= MAX_WAITERS { return }
+    let total: u64 = 0
+    for n in a.metrics.pending { total += n }
+    if total == 0 { return }
+    let counts = std.mem.replace(mut a.metrics.pending, Vec.filled(18, 0))
+    a.db.jobs.insert(a.db.next, Job { kind: SAVE, at: a.now, counts: move counts })
+    a.db.next += 1
+}
+
+pub fn command(mut out: std.bytes.Bytes, args: Vec<str>) {
+    out.push_byte('*')
+    out.push_u64(args.len())
+    out.push_str("\r\n")
+    for arg in args {
+        out.push_byte('$')
+        out.push_u64(arg.len())
+        out.push_str("\r\n")
+        out.push_str(arg)
+        out.push_str("\r\n")
+    }
+}
+
+priv const CREATE_LUA: str = "if not redis.call('SET',KEYS[1],ARGV[1],'NX','EX',ARGV[2]) then return 0 end redis.call('SET',KEYS[2],ARGV[3]) return 1"
+
+// Check ownership and mutate in one atomic operation. Return update values
+// as bulk strings so Lua's doubles never round a 64-bit counter.
+priv const OWNER_LUA: str = """
+local token=redis.call('GET',KEYS[2])
+if not token then return 'genuine' end
+if token~=ARGV[1] then return 'unauthorized' end
+if ARGV[2]=='validate' then return 'invalid' end
+if ARGV[2]=='delete' then redis.call('DEL',KEYS[1],KEYS[2]) return 'deleted' end
+if ARGV[2]=='update' then
+    if redis.call('EXISTS',KEYS[1])==0 then return nil end
+    redis.call('INCRBY',KEYS[1],ARGV[3])
+    return redis.call('GET',KEYS[1])
+end
+return redis.call('SET',KEYS[1],ARGV[3],'XX','EX',ARGV[4])
+"""
+
+priv fn bulk(mut out: std.bytes.Bytes, key: str) {
+    out.push_byte('$')
+    out.push_u64(key.len())
+    out.push_str("\r\n")
+    out.push_str(key)
+    out.push_str("\r\n")
+}
+
+priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
+    if j.kind == SAVE {
+        let total: u64 = 0
+        for i in 0..j.counts.len() {
+            let n = j.counts[i]
+            if n > 0 {
+                let name = ROUTES[i].split("/")[1].clone()
+                command(mut out, ["INCRBY", "stats:$name", "$n"])
+                j.expected += 1
+                total += n
+            }
+        }
+        command(mut out, ["INCRBY", "stats:Total", "$total"])
+        return
+    }
+    if j.kind == HIT {
+        out.push_str("*3\r\n$6\r\nINCRBY\r\n")
+        bulk(mut out, j.key)
+        bulk(mut out, "${j.calls.len()}")
+        out.push_str("*3\r\n$6\r\nEXPIRE\r\n")
+        bulk(mut out, j.key)
+        bulk(mut out, TTL)
+        j.cmd = 0
+        j.expected = 2
+    } else if j.kind == GET {
+        out.push_str("*4\r\n$5\r\nGETEX\r\n")
+        bulk(mut out, j.key)
+        out.push_str("$2\r\nEX\r\n")
+        bulk(mut out, TTL)
+        j.cmd = 2
+    } else if j.kind == STREAM {
+        command(mut out, ["GET", j.key.clone()])
+        j.cmd = 3
+    } else if j.kind == STATS {
+        command(mut out, ["INFO"])
+        for name in ["Total", "hit", "get", "create"] { command(mut out, ["GET", "stats:$name"]) }
+        j.expected = 5
+    } else {
+        let admin = "A:${j.key[2..j.key.len()]}"
+        if j.kind == INFO {
+            command(mut out, ["GET", j.key.clone()])
+            command(mut out, ["EXISTS", move admin])
+            command(mut out, ["TTL", j.key.clone()])
+            j.expected = 3
+        } else if j.kind == CREATE || j.kind == RANDOM {
+            command(mut out, ["EVAL", CREATE_LUA, "2", j.key.clone(), move admin, "${j.calls[0].number}", TTL, j.calls[0].token.clone()])
+            j.cmd = 6
+        } else {
+            let op = if !j.calls[0].invalid.is_empty() { "validate" } else if j.kind == DELETE { "delete" } else if j.kind == UPDATE { "update" } else { "set" }
+            command(mut out, ["EVAL", OWNER_LUA, "2", j.key.clone(), move admin, j.calls[0].token.clone(), move op, "${j.calls[0].number}", TTL])
+            j.cmd = 6
+        }
+    }
+}
+
+pub fn encode_jobs(mut db: Database) {
+    if !ready(db) || db.sent == db.next || !db.tx.is_empty() { return }
+    while db.sent < db.next && db.tx.len() < 262144 {
+        let .Some(slot) = db.jobs.index_of_opt(db.sent) else { break }
+        let jobs = db.jobs.values_view_mut()
+        if jobs[slot].kind == HIT { let _ = db.hits.remove(jobs[slot].key) }
+        encode_job(mut db.tx, mut jobs[slot])
+        db.sent += 1
+    }
+}
+
+pub fn dequeue(mut db: Database) -> Option<Job> {
+    let .Some(j) = db.jobs.remove(db.first) else { return .None }
+    db.first += 1
+    db.waiting -= j.calls.len()
+    db.bytes -= j.size
+    if j.kind == GET { let _ = db.gets.remove(j.key) }
+    .Some(move j)
+}
+
+pub fn failure(kind: u64) -> Reply {
+    let message = if kind == CREATE || kind == RANDOM { "Failed to create. Try again later." }
+        else if kind == STATS { "Failed to get stats. Try again later." }
+        else if kind >= DELETE { "Failed to verify token. Try again later." }
+        else { GET_ERROR }
+    error(500, message)
+}
+
+pub fn info(key: str, replies: Vec<Answer>) -> Reply {
+    let ttl = replies[2].number
+    if !replies[2].numeric || !replies[1].numeric { return error(500, GET_ERROR) }
+    let exists = ttl != -2
+    let n = if exists { integer(replies[0].text) ?? 0 } else { -1 }
+    let seconds = if ttl < 0 { "${ttl}e-09" } else { "$ttl" }
+    let text = if ttl < 0 { "${ttl}ns" } else { duration(ttl.to_u64().wrapping_mul(1_000_000_000)) }
+    let genuine = replies[1].number == 0
+    Reply { body: "{\"exists\":$exists,\"expires_in\":$seconds,\"expires_str\":\"$text\",\"full_key\":${quote(key)},\"is_genuine\":$genuine,\"value\":$n}" }
+}
+
+priv fn field(text: str, key: str) -> str {
+    let prefix = "$key:"
+    for line in text.lines() {
+        if line.starts_with(prefix) { return quote(line[prefix.len()..line.len()].trim()) }
+    }
+    "\"\""
+}
+
+pub fn stats(a: App, replies: Vec<Answer>) -> Reply {
+    let total = integer(replies[1].text) ?? 0
+    let hit = integer(replies[2].text) ?? 0
+    let get = integer(replies[3].text) ?? 0
+    let create = integer(replies[4].text) ?? 0
+    let keys = create.wrapping_add(hit / 60)
+    let uptime = field(replies[0].text, "uptime_in_seconds")
+    let version = field(replies[0].text, "redis_version")
+    let expired = field(replies[0].text, "expired_keys")
+    let misses = field(replies[0].text, "keyspace_misses")
+    let body = "{\"commands\":{\"create\":$create,\"get\":$get,\"hit\":$hit,\"total\":$total},"
+    body.push("\"db_uptime\":$uptime,\"db_version\":$version,\"expired_keys__since_restart\":$expired,")
+    body.push("\"key_misses__since_restart\":$misses,\"shard\":${quote(a.shard)},\"total_keys\":$keys,")
+    body.push("\"uptime\":\"${duration(a.now - a.start)}\",\"version\":\"1.6.0\"}")
+    Reply { body: move body }
+}

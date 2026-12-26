@@ -1,0 +1,114 @@
+namespace abacus
+
+pub fn env(file: str, name: str, fallback: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(value) {
+        if value.is_empty() { return fallback.clone() }
+        return move value
+    }
+    for line in file.lines() {
+        let pair = line.split_once("=") catch { std.NotFound {} => continue }
+        let key = pair.before.trim()
+        if key != name && key != "export $name" { continue }
+        let v = pair.after.trim()
+        if v.len() >= 2 && ((v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'"))) {
+            return v[1..v.len() - 1].clone()
+        }
+        let end = v.find(" #") ?? v.len()
+        if end > 0 { return v[0..end].trim() }
+    }
+    fallback.clone()
+}
+
+pub fn ttl_ns(s: str) -> u64 {
+    if s == "0" { return 0 }
+    let units: [str; 7] = ["ns", "us", "µs", "ms", "s", "m", "h"]
+    let scales: [u64; 7] = [1, 1000, 1000, 1000000, 1000000000, 60000000000, 3600000000000]
+    for i in 0..7 {
+        if s.ends_with(units[i]) {
+            let n = std.num.parse_f64(s[0..s.len() - units[i].len()]) catch { std.Malformed { .. } => break }
+            if n <= 0.0 { return 0 }
+            let ns = n * scales[i].to_f64()
+            if ns.is_finite() && ns < 9.22e18 { return ns.to_u64() }
+            break
+        }
+    }
+    250_000_000
+}
+
+priv fn address(host: str, port: str) -> std.sys.SocketAddr needs { std.sys.Dns } fails { std.sys.IoError } {
+    let n = std.num.parse_u64(port) ?? 65536
+    if n > 65535 { fail std.sys.io(.Invalid, "port") }
+    let direct = try std.sys.SocketAddr.parse_ip(host, n.to_u16())
+    if direct is .Ok(addr) { return addr }
+    let ips = std.sys.Dns.resolve(host) catch { _ => fail std.sys.io(.Invalid, "DNS") }
+    for ip in ips {
+        let parsed = try std.sys.SocketAddr.parse_ip(ip, n.to_u16())
+        if parsed is .Ok(addr) { return addr }
+    }
+    fail std.sys.io(.Invalid, "address")
+}
+
+pub fn listener(addr: str) -> i32 needs { std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
+    let pair = addr.rsplit_once(":") catch { _ => fail std.sys.io(.Invalid, "listen address") }
+    let dual = pair.before.is_empty()
+    let host = if dual { "::" } else { pair.before.trim_matches("[").trim_matches("]") }
+    let bind = address(host, pair.after)?
+    let opts = std.sys.ListenOptions { backlog: 1024 }
+    let f = std.sys.Net.listen(bind, opts) catch {
+        e => {
+            if !dual { fail e }
+            std.sys.Net.listen(std.sys.SocketAddr.unspecified(bind.port()), std.sys.ListenOptions { backlog: 1024 })?
+        },
+    }
+    let ok = try { std.sys.Net.set_nonblocking(f, true)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        std.sys.Net.close_quiet(move f)
+        fail std.sys.io(.Invalid, "nonblocking listener")
+    }
+    std.os.into_raw(move f)
+}
+
+priv fn load_badges(root: str) -> badge.Badges needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fonts: Vec<Vec<u8>> = []
+    for name in ["Arial", "Arial_Bold", "Arial_Bold_Italic", "Arial_Italic", "Courier_New",
+                 "JetBrainsMono", "Verdana", "Verdana_Bold", "Verdana_Bold_Italic", "Verdana_Italic"] {
+        fonts.push(std.sys.Fs.read("$root/fonts/$name.ttf")?)
+    }
+    badge.Badges.new(move fonts) catch { _ => fail std.sys.io(.Invalid, "badge fonts") }
+}
+
+pub fn configure(file: str) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Dns, std.sys.Random } fails { std.sys.IoError } {
+    let seed = std.crypto.SipKey.random() catch { _ => fail std.sys.io(.Invalid, "random") }
+    let db = integer(env(file, "REDIS_DB", "0")) ?? 0
+    if db < 0 || db > 16 { fail std.sys.io(.Invalid, "REDIS_DB") }
+    let host = env(file, "REDIS_HOST", "127.0.0.1")
+    let addr = address(host, env(file, "REDIS_PORT", "6379"))?
+    let user = env(file, "REDIS_USERNAME", "")
+    let password = env(file, "REDIS_PASSWORD", "")
+    let hello = std.bytes.Bytes.new()
+    if !password.is_empty() {
+        if user.is_empty() { command(mut hello, ["AUTH", password.clone()]) }
+        else { command(mut hello, ["AUTH", move user, password.clone()]) }
+    }
+    command(mut hello, ["SELECT", "$db"])
+    let root = if std.sys.Fs.exists("assets/fonts")? { "assets" } else { "../assets" }
+    let start = std.perf.now_ns()
+    let adjectives = ["amber", "brisk", "calm", "daring", "eager", "fuzzy", "gentle", "hardy", "icy", "jolly", "keen", "livid", "mellow", "nimble", "quiet", "rusty"]
+    let animals = ["badger", "crab", "dingo", "egret", "ferret", "gecko", "heron", "ibis", "jackal", "koala", "lemur", "marmot", "newt", "otter", "puffin", "scarab"]
+    let random = std.sys.Random.bytes(2) catch { _ => fail std.sys.io(.Invalid, "random") }
+    App {
+        start, now: start, seed,
+        shard: "${adjectives[random[0].to_u64() % 16]}-${animals[random[1].to_u64() % 16]}",
+        client_header: std.text.ascii_lower_str(env(file, "CLIENT_IP_HEADER", "")),
+        rate_limit: env(file, "RATE_LIMIT_ENABLED", "") == "true",
+        ttl: ttl_ns(env(file, "GET_CACHE_TTL", "250ms")),
+        clients: std.SecureMap.with_key(seed), cache: std.SecureMap.with_key(seed),
+        metrics: Metrics {}, badges: load_badges(root)?,
+        svg: std.sys.Fs.read("$root/favicon.svg")?, ico: std.sys.Fs.read("$root/favicon.ico")?,
+        db: Database {
+            addr, hello: move hello, handshake: if password.is_empty() { 1 } else { 2 },
+            hits: std.SecureMap.with_key(seed), gets: std.SecureMap.with_key(seed),
+        },
+        hub: Hub { keys: std.SecureMap.with_key(seed) },
+    }
+}
