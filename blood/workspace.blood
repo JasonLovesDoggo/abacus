@@ -1,1 +1,9 @@
-Workspace { members: ["./*"], toolchain: "0.0.23" }
+Workspace {
+    toolchain: "0.0.23"
+    members: ["badge", "server"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
