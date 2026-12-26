@@ -18,6 +18,14 @@ import (
 	"pkg.jsn.cam/abacus/utils"
 )
 
+// Keep exercising Blood on inputs for which the Go hinter itself panics.
+// Mark these separately, as there is no Go SVG to compare.
+func render(c *gin.Context, n int64) (svg []byte, err error, crashed bool) {
+	defer func() { crashed = recover() != nil }()
+	svg, err = utils.GenerateBadge(c, n)
+	return
+}
+
 func main() {
 	log.SetOutput(io.Discard)
 	gin.SetMode(gin.TestMode)
@@ -57,8 +65,11 @@ func main() {
 		}
 		c, _ := gin.CreateTestContext(nil)
 		c.Request = &http.Request{URL: &url.URL{RawQuery: v.Encode()}}
-		b, err := utils.GenerateBadge(c, n)
-		if err != nil {
+		b, err, crashed := render(c, n)
+		if crashed {
+			out.WriteByte(2)
+			field(nil)
+		} else if err != nil {
 			out.WriteByte(1)
 			field([]byte(err.Error()))
 		} else {

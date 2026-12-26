@@ -20,3 +20,108 @@ test "font data" {
         }
     }
 }
+
+priv fn read_field(data: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let n = std.bytes.load_u32_le(data, at).to_u64()
+    at += 4
+    if n == 0xffffffff { return .None }
+    let v: Vec<u8> = []
+    v.push_bytes(data[at..at + n])
+    at += n
+    .Some(move v)
+}
+
+priv fn query_string(data: [u8], mut at: u64) -> Option<str> fails { std.Malformed } {
+    if read_field(data, mut at) is .Some(v) { return .Some(std.text.from_utf8(v)?) }
+    .None
+}
+
+@timeout(ms: 120000)
+test "Go SVG bytes" {
+    provide { std.sys.Host } {
+        let b = fixture()?
+        let path = if std.sys.Fs.exists("testdata/go.bin")? { "testdata/go.bin" }
+        else if std.sys.Fs.exists("badge/testdata/go.bin")? { "badge/testdata/go.bin" }
+        else { "blood/badge/testdata/go.bin" }
+        let input = std.sys.Fs.read(std.sys.Env.var("BADGE_CASES") ?? path)?
+        let at: u64 = 0
+        let n: u64 = 0
+        let errors: u64 = 0
+        let panics: u64 = 0
+        let out = std.bytes.Bytes.with_capacity(1600)
+        while at < input.len() {
+            let count = std.bytes.load_u64_le(input, at).to_i64()
+            at += 8
+            let p = Params {
+                font: query_string(input, mut at)?
+                fontsize: query_string(input, mut at)?
+                style: query_string(input, mut at)?
+                bgcolor: query_string(input, mut at)?
+                textcolor: query_string(input, mut at)?
+                raw_text: read_field(input, mut at)
+            }
+            let crashed = input[at] == 2
+            let want_error = input[at] == 1
+            at += 1
+            let expected = read_field(input, mut at) ?? []
+            let failed = try {
+                b.render_into(p, count, mut out)?
+                false
+            } catch {
+                Error { text } => {
+                    out.push_str(text)
+                    true
+                }
+            }
+            if crashed { panics += 1 }
+            else if failed != want_error || !out.view_of().eq(expected) {
+                errors += 1
+                if errors <= 8 {
+                    let got = out.to_str() ?? "<binary>"
+                    let want = std.text.from_utf8(expected) ?? "<binary>"
+                    std.sys.Stdio.eprintln("case $n, count $count\n$got\nexpected\n$want")
+                }
+            }
+            n += 1
+        }
+        std.sys.Stdio.eprintln("${n - panics} comparisons, $errors differences, $panics Go panics")
+        assert n > 0
+        assert errors == 0
+    }
+}
+
+test "warm render reuses output" {
+    provide { std.sys.Host } {
+        let b = fixture()?
+        let p = Params {}
+        let out = b.render(p, 1234567890)?
+        let before = std.perf.heap_allocs()
+        b.render_into(p, 1234567890, mut out)?
+        let allocations = std.perf.heap_allocs() - before
+        assert allocations == 0
+    }
+}
+
+// Blood's benchmark runner is pure. Measure the writer separately here,
+// and use measure.py for end-to-end rendering against the actual fonts.
+pub fn bench_flat(mut timer: std.perf.Bencher) -> u64 {
+    let out = std.bytes.Bytes.with_capacity(1600)
+    let sum: u64 = 0
+    while timer.step() {
+        out.clear()
+        svg(mut out, "flat", false, family(6), 11.0, "#007ec6", "#fff", "counter", "1234567", 58.5, 65.5, 25.950000000000003, 17.35)
+        sum = sum.wrapping_add(out.len())
+    }
+    sum
+}
+
+pub fn bench_simple(mut timer: std.perf.Bencher) -> u64 {
+    let out = std.bytes.Bytes.with_capacity(1600)
+    let sum: u64 = 0
+    while timer.step() {
+        out.clear()
+        svg(mut out, "flat-square-simple", true, family(0), 11.0, "#007ec6", "#fff", "", "1234567", 16.5, 58.5, 25.95, 17.35)
+        sum = sum.wrapping_add(out.len())
+    }
+    sum
+}
