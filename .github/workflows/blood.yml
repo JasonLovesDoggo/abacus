@@ -1,0 +1,37 @@
+name: Blood
+on:
+  push:
+    paths: ["blood/**", "assets/**", ".github/workflows/blood.yml"]
+  pull_request:
+    paths: ["blood/**", "assets/**", ".github/workflows/blood.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: blood
+    env:
+      BLOOD_JOBS: "3"
+      BLOOD_CC: clang-18
+      SENTRY_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.23 and verify the archive
+        run: |
+          ./install.sh "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: blood build abacus.main -o abacus
+      - name: Test against Valkey
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r tests/requirements.txt
+          "$RUNNER_TEMP/env/bin/python" tests/e2e.py

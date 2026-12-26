@@ -109,10 +109,13 @@ pub struct App {
 
 priv fn forwarded(raw: str) -> str {
     if raw.is_empty() { return "" }
-    if !raw.contains(",") { return try { std.sys.IpAddr.parse(raw.trim_view())?.text() } catch { _ => "" } }
+    if !raw.contains(",") {
+        let .Ok(ip) = try std.sys.IpAddr.parse(raw.trim_view()) else { return "" }
+        return ip.text()
+    }
     let first = ""
     for part in raw.split(",") {
-        let ip = std.sys.IpAddr.parse(part.trim()) catch { _ => return "" }
+        let ip = std.sys.IpAddr.parse(part.trim()) catch { std.Malformed { .. } => return "" }
         if first.is_empty() { first = ip.text() }
     }
     first
@@ -120,7 +123,8 @@ priv fn forwarded(raw: str) -> str {
 
 priv fn client_ip(h: Headers, peer: str) -> str {
     if !h.client.is_empty() {
-        try { return std.sys.IpAddr.parse(h.client.trim())?.text() } catch { _ => () }
+        let parsed = try std.sys.IpAddr.parse(h.client.trim())
+        if parsed is .Ok(ip) { return ip.text() }
     }
     let ip = forwarded(h.forwarded)
     if !ip.is_empty() { return move ip }

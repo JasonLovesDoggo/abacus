@@ -25,7 +25,7 @@ pub struct Delayed {
 pub fn unsubscribe(mut a: App, mut s: Client, stream: u32) {
     for i in 0..s.subscriptions.len() {
         if s.subscriptions[i].call.stream != stream { continue }
-        let sub = s.subscriptions.swap_remove(i) catch { _ => return }
+        let sub = s.subscriptions.swap_remove(i) catch { std.NotFound {} => return }
         access(mut a, sub.call, 200)
         a.hub.count -= 1
         if a.hub.keys.index_of_str_opt(sub.call.key) is .Some(k) {
@@ -61,7 +61,7 @@ priv fn send_event(mut s: Client, stream: u32, data: str, end: bool) {
         }
     } else {
         s.h2[0].respond_data(stream, data, end, mut s.tx) catch {
-            _ => { s.h2[0].cancel(stream, mut s.tx) },
+            http.H2Error { .. } => { s.h2[0].cancel(stream, mut s.tx) },
         }
     }
 }

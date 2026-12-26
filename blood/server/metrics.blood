@@ -14,7 +14,6 @@ priv const LABELS: [str; 20] = [
     "4.0955538025422324", "7.953937521734371", "15.447269197241008", "29.99999999999997",
 ]
 
-@derive(Copy)
 pub struct Histogram {
     buckets: [u64; 20] = [0; 20]
     count: u64 = 0
@@ -99,7 +98,7 @@ priv fn metric(mut out: str, name: str, kind: str, val: u64) {
 
 priv fn process(mut out: str) needs { std.sys.Fs } {
     let stat = std.sys.Fs.read_text("/proc/self/stat") ?? ""
-    let rest = stat.rsplit_once(")") catch { _ => return }
+    let rest = stat.rsplit_once(")") catch { std.NotFound {} => return }
     let f = rest.after.split_whitespace()
     if f.len() < 22 { return }
     let ticks = (std.num.parse_u64(f[11]) ?? 0).wrapping_add(std.num.parse_u64(f[12]) ?? 0)

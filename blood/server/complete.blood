@@ -3,7 +3,7 @@ namespace abacus
 priv fn created(c: Call, result: Answer) -> Reply {
     if !result.numeric { return failure(c.route) }
     if result.number == 0 { return error(409, "Key already exists, please use a different key.") }
-    let names = c.key[2..c.key.len()].split_once(":") catch { _ => return failure(c.route) }
+    let names = c.key[2..c.key.len()].split_once(":") catch { std.NotFound {} => return failure(c.route) }
     Reply { code: 201, body: "{\"admin_key\":\"${c.token}\",\"key\":${quote(names.after)},\"namespace\":${quote(names.before)},\"value\":${c.number}}" }
 }
 
@@ -58,10 +58,9 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
     if j.kind == HIT && !lost && j.calls.len() > 1 && !j.replies.is_empty() && j.replies[0].overflow {
         // Valkey explicitly rejected this entire batch. Smaller increments
         // can still succeed at the upper bound of the signed counter.
-        j.calls.reverse()
-        while !j.calls.is_empty() {
-        let c = j.calls.pop() catch { _ => break }
-            enqueue(mut a.db, mut a.metrics, move c, false, true)
+        let retry = std.mem.replace(mut j.calls, [])
+        for c in move retry {
+            enqueue(mut a.db, mut a.metrics, move c, .Single)
         }
         return
     }
@@ -70,14 +69,14 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
         result = Counter { missing: j.replies[0].nil, value: integer(j.replies[0].text), expires: a.now.saturating_add(a.ttl) }
         if j.kind == GET && a.ttl > 0 && a.cache.len() < 65536 { a.cache.insert(j.key.clone(), result) }
     }
-    j.calls.reverse()
-    while !j.calls.is_empty() {
-        let c = j.calls.pop() catch { _ => break }
+    let count = j.calls.len()
+    for index in 0..count {
+        let c = j.calls.replace(index, Call {}) catch { std.NotFound {} => break }
         let reply = if failed {
             if !lost && j.kind >= SET { error(500, "Failed to set data. Try again later.") }
             else { failure(j.kind) }
         } else if j.kind == HIT {
-            let n = j.replies[0].number.wrapping_sub(j.calls.len().to_i64())
+            let n = j.replies[0].number.wrapping_sub((count - index - 1).to_i64())
             if !j.replies[0].numeric || n > j.replies[0].number {
                 failure(HIT)
             } else {
@@ -102,6 +101,7 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
         deliver(mut a, mut clients, move c, reply, result.value)
     }
     if a.db.calls.len() < 1024 && j.calls.cap() <= 16 {
+        j.calls.clear()
         a.db.calls.push(std.mem.replace(mut j.calls, []))
         j.replies.clear()
         a.db.answers.push(std.mem.replace(mut j.replies, []))
@@ -127,7 +127,7 @@ pub fn disconnect(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.P
 pub fn read_replies(mut a: App, mut clients: Map<u64, Client>) -> bool {
     let pos: u64 = 0
     while pos < a.db.rx.len() {
-        let decoded = a.db.decoder.decode_value(a.db.rx, mut pos) catch { _ => return false }
+        let .Ok(decoded) = try a.db.decoder.decode_value(a.db.rx, mut pos) else { return false }
         let .Some(v) = decoded else { break }
         if a.db.auth_left > 0 {
             let .SimpleString(ok) = v else { return false }
@@ -136,7 +136,7 @@ pub fn read_replies(mut a: App, mut clients: Map<u64, Client>) -> bool {
             if a.db.auth_left == 0 {
                 a.db.backoff = 8_000_000
                 let pending = a.db.jobs.values_view_mut()
-                for k in 0..pending.len() { pending[k].at = a.now }
+                for job in mut pending { job.at = a.now }
             }
             continue
         }

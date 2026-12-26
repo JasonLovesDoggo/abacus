@@ -44,19 +44,19 @@ priv fn goaway(mut s: Client) {
 priv fn drain(mut a: App, mut clients: Map<u64, Client>) {
     a.draining = true
     let sockets = clients.values_view_mut()
-    for i in 0..sockets.len() {
-        sockets[i].closing = true
-        goaway(mut sockets[i])
-        while !sockets[i].subscriptions.is_empty() {
-            let stream = sockets[i].subscriptions[0].call.stream
-            end_stream(mut a, mut sockets[i], stream)
+    for socket in mut sockets {
+        socket.closing = true
+        goaway(mut socket)
+        while !socket.subscriptions.is_empty() {
+            let stream = socket.subscriptions[0].call.stream
+            end_stream(mut a, mut socket, stream)
         }
-        schedule(mut a, mut sockets[i])
+        schedule(mut a, mut socket)
     }
 }
 
 priv fn run(mut a: App, mut poll: std.sys.Poller, public: i32, private: i32, signals: std.sys.SignalWatcher)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs, std.sys.Signals, std.os.Libc, std.sys.Clock, std.sys.Stdio }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs, std.sys.Signals, std.os.Libc, std.sys.Clock }
     fails { std.sys.IoError } {
     let serial: u64 = 4
     let clients: Map<u64, Client> = Map.new()
@@ -65,7 +65,7 @@ priv fn run(mut a: App, mut poll: std.sys.Poller, public: i32, private: i32, sig
     let next_save = a.start + 1000000000
     let next_flush = a.start
     let stop: u64 = 0
-    if !watch(mut poll, public, 1, true, false) || !watch(mut poll, private, 2, true, false) {
+    if !watch(mut poll, public, 1, .Add, false) || !watch(mut poll, private, 2, .Add, false) {
         fail std.sys.io(.Invalid, "register listeners")
     }
     if std.sys.Signals.poll_fd(signals) is .Some(fd) {
@@ -87,8 +87,8 @@ priv fn run(mut a: App, mut poll: std.sys.Poller, public: i32, private: i32, sig
             next_save = a.now + 1_000_000_000
         }
         if pause > 0 && a.now >= pause && !a.draining {
-            let _ = watch(mut poll, public, 1, true, false)
-            let _ = watch(mut poll, private, 2, true, false)
+            let _ = watch(mut poll, public, 1, .Add, false)
+            let _ = watch(mut poll, private, 2, .Add, false)
             pause = 0
         }
         a.metrics.sockets = clients.len()

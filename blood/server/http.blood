@@ -32,7 +32,7 @@ pub fn schedule(mut a: App, mut s: Client) {
 }
 
 priv fn header(rx: std.bytes.Bytes, head: http.RequestHead, name: str) -> str {
-    let span = http.header(rx, head, name) catch { _ => return "" }
+    let span = http.header(rx, head, name) catch { std.NotFound {} => return "" }
     std.text.from_utf8_lossy(rx.view_span(span)).trim()
 }
 
@@ -142,7 +142,7 @@ pub fn respond(mut a: App, mut s: Client, c: Call, r: Reply) -> bool {
         } else { write_reply(a, mut s, c, r, r.body)? }
         true
     } catch {
-        _ => {
+        http.H2Error { .. } => {
             if !s.h2.is_empty() { s.h2[0].cancel(c.stream, mut s.tx) }
             false
         },
@@ -159,7 +159,7 @@ priv fn request(mut a: App, mut s: Client, stream: u32, h: Headers) needs { std.
         let _ = respond(mut a, mut s, c, error(503, "Too many subscribers"))
     } else {
         s.pending += 1
-        enqueue(mut a.db, mut a.metrics, move c, a.ttl > 0, false)
+        enqueue(mut a.db, mut a.metrics, move c, if a.ttl > 0 { .Cached } else { .Uncached })
     }
 }
 
@@ -170,7 +170,7 @@ priv fn refuse(mut s: Client, code: u64) {
 
 // Gin skips malformed form pairs. Retry a rejected head with only the
 // query percent signs masked, keeping every span relative to the original.
-priv fn next_head(rx: std.bytes.Bytes, mut scan: u64, limits: http.ConnLimits) -> http.HeadStep {
+pub fn next_head(rx: std.bytes.Bytes, mut scan: u64, limits: http.ConnLimits) -> http.HeadStep {
     let parsed = http.next_head(rx, mut scan, limits)
     if !(parsed is .Refused { status: 400, .. }) { return parsed }
     let end = std.num.min(rx.len(), limits.max_head)
@@ -181,8 +181,8 @@ priv fn next_head(rx: std.bytes.Bytes, mut scan: u64, limits: http.ConnLimits) -
     let masked = std.bytes.Bytes.new()
     masked.push_bytes(rx.view_range(0, end))
     let bytes = masked.slice_mut(mark, last)
-    for i in 0..bytes.len() {
-        if bytes[i] == '%' { bytes[i] = '_' }
+    for b in mut bytes {
+        if b == '%' { b = '_' }
     }
     let offset: u64 = 0
     http.next_head(masked, mut offset, limits)
@@ -214,11 +214,10 @@ priv fn read_http1(mut a: App, mut s: Client) needs { std.sys.Random, std.sys.Fs
                 if head.chunked {
                     let d = http.ChunkedDecoder.new()
                     let body = std.bytes.Bytes.new()
-                    let n = d.feed_bounded(s.rx.view_range(end, s.rx.len()), mut body, limits.max_body) catch {
-                        _ => {
-                            refuse(mut s, 400)
-                            return
-                        },
+                    let used: Option<u64> = try d.feed_bounded(s.rx.view_range(end, s.rx.len()), mut body, limits.max_body)
+                    let .Some(n) = used else {
+                        refuse(mut s, 400)
+                        return
                     }
                     if !d.is_done() { return }
                     size = end + n

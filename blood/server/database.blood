@@ -69,7 +69,12 @@ pub fn ready(db: Database) -> bool {
     db.fd >= 0 && !db.connecting && db.auth_left == 0
 }
 
-pub fn enqueue(mut db: Database, mut m: Metrics, move c: Call, cache: bool, single: bool) {
+@derive(Copy)
+pub enum BatchMode { Cached, Uncached, Single }
+
+pub fn enqueue(mut db: Database, mut m: Metrics, move c: Call, mode: BatchMode) {
+    let single = mode is .Single
+    let cache = mode is .Cached
     let kind = if c.route == HIT_BADGE { HIT } else if c.route == GET_BADGE { GET } else { c.route }
     let size = call_size(c)
     db.bytes += size

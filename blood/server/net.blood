@@ -5,15 +5,18 @@ pub fn close_fd(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll, std.sys
     std.sys.Net.close_quiet(std.os.from_raw(fd))
 }
 
-pub fn watch(mut poll: std.sys.Poller, fd: i32, id: u64, add: bool, write: bool) -> bool needs { std.sys.Poll } {
+@derive(Copy)
+pub enum Registration { Add, Modify }
+
+pub fn watch(mut poll: std.sys.Poller, fd: i32, id: u64, op: Registration, write: bool) -> bool needs { std.sys.Poll } {
     let token = std.sys.Token { raw: id }
     let flags = std.sys.Interest.of(.Readable)
     if write { flags = flags.with(.Writable) }
     try {
-        if add { std.sys.Poll.register(mut poll, fd, token, flags)? }
+        if op is .Add { std.sys.Poll.register(mut poll, fd, token, flags)? }
         else { std.sys.Poll.modify(mut poll, fd, token, flags)? }
         true
-    } catch { _ => false }
+    } catch { std.sys.IoError { .. } => false }
 }
 
 priv fn read_socket(fd: i32, mut rx: std.bytes.Bytes, size: u64) -> bool needs { std.sys.Net } {
@@ -36,7 +39,7 @@ priv fn flush(mut poll: std.sys.Poller, fd: i32, id: u64, mut tx: std.bytes.Byte
     }
     if writing == tx.is_empty() {
         writing = !writing
-        return watch(mut poll, fd, id, false, writing)
+        return watch(mut poll, fd, id, .Modify, writing)
     }
     true
 }
@@ -48,7 +51,7 @@ priv fn peer(fd: i32) -> str needs { std.os.Libc } {
         let _ = std.os.Libc.getpeername(fd, mut addr, mut len)?
         let text = std.os.sockaddr_decode(addr, len.len)?.ip().text()
         if text.starts_with("::ffff:") && text.contains(".") { text[7..text.len()].clone() } else { move text }
-    } catch { _ => "0.0.0.0" }
+    } catch { std.os.Errno { .. } => "0.0.0.0" }
 }
 
 pub fn accept_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.Poller, listener: i32, metrics: bool, mut serial: u64) -> bool needs { std.sys.Poll, std.sys.Net, std.os.Libc } {
@@ -60,7 +63,7 @@ pub fn accept_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.s
         let _ = std.os.into_raw(move f)
         if raw < 0 { return raw == -1 }
         serial += 1
-        if clients.len() >= 8192 || !watch(mut poll, raw, serial, true, false) {
+        if clients.len() >= 8192 || !watch(mut poll, raw, serial, .Add, false) {
             close_fd(mut poll, raw)
             return false
         }
@@ -128,7 +131,7 @@ pub fn flush_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sy
 }
 
 pub fn dial(mut db: Database, mut poll: std.sys.Poller, now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
-    let start = std.sys.Net.connect_start(db.addr) catch { _ => return false }
+    let start = std.sys.Net.connect_start(db.addr) catch { std.sys.IoError { .. } => return false }
     match move start {
         .Connected { fd } => { db.fd = std.os.into_raw(move fd) },
         .InProgress { fd } => {
@@ -140,14 +143,14 @@ pub fn dial(mut db: Database, mut poll: std.sys.Poller, now: u64) -> bool needs 
     db.deadline = now + 1_200_000_000
     db.tx.push_bytes(db.hello)
     db.writable = true
-    watch(mut poll, db.fd, 3, true, true)
+    watch(mut poll, db.fd, 3, .Add, true)
 }
 
 pub fn db_event(mut a: App, mut clients: Map<u64, Client>, ev: std.sys.PollEvent) -> bool needs { std.sys.Net } {
     if a.db.fd < 0 { return true }
     if a.db.connecting {
         let f = std.os.from_raw(a.db.fd)
-        let ok = try { std.sys.Net.connect_finish(f)?; true } catch { _ => false }
+        let ok = try { std.sys.Net.connect_finish(f)?; true } catch { std.sys.IoError { .. } => false }
         let _ = std.os.into_raw(move f)
         if !ok { return false }
         a.db.connecting = false

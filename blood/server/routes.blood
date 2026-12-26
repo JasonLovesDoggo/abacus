@@ -200,7 +200,7 @@ pub fn integer(s: str) -> Option<i64> {
         if s.byte(i) < '0' || s.byte(i) > '9' { return .None }
     }
     let start: u64 = if s.starts_with("+") { 1 } else { 0 }
-    try { .Some(std.num.parse_i64(s[start..s.len()].clone())?) } catch { _ => .None }
+    try { .Some(std.num.parse_i64(s[start..s.len()].clone())?) } catch { std.Malformed { .. } => .None, std.Overflow {} => .None }
 }
 
 test "route precedence and decoding" {

@@ -6,7 +6,7 @@ pub fn env(file: str, name: str, fallback: str) -> str needs { std.sys.Env } {
         return move value
     }
     for line in file.lines() {
-        let pair = line.split_once("=") catch { _ => continue }
+        let pair = line.split_once("=") catch { std.NotFound {} => continue }
         let key = pair.before.trim()
         if key != name && key != "export $name" { continue }
         let v = pair.after.trim()
@@ -25,7 +25,7 @@ pub fn ttl_ns(s: str) -> u64 {
     let scales: [u64; 7] = [1, 1000, 1000, 1000000, 1000000000, 60000000000, 3600000000000]
     for i in 0..7 {
         if s.ends_with(units[i]) {
-            let n = std.num.parse_f64(s[0..s.len() - units[i].len()]) catch { _ => break }
+            let n = std.num.parse_f64(s[0..s.len() - units[i].len()]) catch { std.Malformed { .. } => break }
             if n <= 0.0 { return 0 }
             let ns = n * scales[i].to_f64()
             if ns.is_finite() && ns < 9.22e18 { return ns.to_u64() }
@@ -38,12 +38,12 @@ pub fn ttl_ns(s: str) -> u64 {
 priv fn address(host: str, port: str) -> std.sys.SocketAddr needs { std.sys.Dns } fails { std.sys.IoError } {
     let n = std.num.parse_u64(port) ?? 65536
     if n > 65535 { fail std.sys.io(.Invalid, "port") }
-    try {
-        return std.sys.SocketAddr.parse_ip(host, n.to_u16())?
-    } catch { _ => () }
+    let direct = try std.sys.SocketAddr.parse_ip(host, n.to_u16())
+    if direct is .Ok(addr) { return addr }
     let ips = std.sys.Dns.resolve(host) catch { _ => fail std.sys.io(.Invalid, "DNS") }
     for ip in ips {
-        try { return std.sys.SocketAddr.parse_ip(ip, n.to_u16())? } catch { _ => () }
+        let parsed = try std.sys.SocketAddr.parse_ip(ip, n.to_u16())
+        if parsed is .Ok(addr) { return addr }
     }
     fail std.sys.io(.Invalid, "address")
 }
@@ -60,7 +60,7 @@ pub fn listener(addr: str) -> i32 needs { std.sys.Net, std.sys.Dns } fails { std
             std.sys.Net.listen(std.sys.SocketAddr.unspecified(bind.port()), std.sys.ListenOptions { backlog: 1024 })?
         },
     }
-    let ok = try { std.sys.Net.set_nonblocking(f, true)?; true } catch { _ => false }
+    let ok = try { std.sys.Net.set_nonblocking(f, true)?; true } catch { std.sys.IoError { .. } => false }
     if !ok {
         std.sys.Net.close_quiet(move f)
         fail std.sys.io(.Invalid, "nonblocking listener")

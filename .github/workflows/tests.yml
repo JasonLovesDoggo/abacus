@@ -7,6 +7,9 @@ on:
     paths:
       - "**.go"
 
+env:
+  SENTRY_ENABLED: "false"
+
 jobs:
   test:
     runs-on: ubuntu-latest
