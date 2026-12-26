@@ -50,12 +50,13 @@ package has no host capabilities. Two large-copy advisories from lint refer
 to upstream HTTP/2 types.
 
 Blood checks the request target before either public HTTP/2 receive API can
-hand it to the application. The patch lets the server interpret percent signs
-after separating the path and query. All other byte checks still apply.
-A malformed path gets 400. A malformed query pair is skipped. Thus
+hand it to the application, and refuses characters that clients do send raw.
+The patch accepts what Go accepts: everything but controls and spaces. The
+server decodes percent signs after separating the path and query. A malformed
+path gets 400. A malformed query pair is skipped. Thus
 `/hit/probe/key/shield?text=100%` counts one hit and renders the default
-label. The original bytes and HTTP/2 framing, HPACK tables, stream handling
-and flow control stay intact. Fly's `h2_backend` can remain enabled.
+label, and `?text=a|b` renders `a|b`. HTTP/2 framing, HPACK tables, stream
+handling and flow control stay intact. Fly's `h2_backend` can remain enabled.
 
 When the upstream parser allows this behavior, restore the official
 `http` dependency and workspace grants from `59b4d52`, regenerate
@@ -101,9 +102,8 @@ As in Rust, the limiter leaves Go's `R:` keys alone.
    A blocked socket can time out after 30 seconds. Idle connections without
    streams time out after 90 seconds. Incomplete HTTP/1 heads have 10 seconds.
 4. Malformed percent escapes in paths get 400 even where Go resets an h2c
-   stream. Both protocols reject raw angle brackets and double quotes.
-   The server caps incoming heads at 64 KiB and bodies at 1 MiB. HTTP/1
-   accepts the methods implemented by the Blood parser.
+   stream. The server caps incoming heads at 64 KiB and bodies at 1 MiB.
+   HTTP/1 accepts the methods implemented by the Blood parser.
 5. Unresolvable admin keys give one error. Counter updates preserve the full
    signed 64-bit value. The Go server can round Lua numbers or retry uncertain
    hits. Clients should treat a 500 after a write as an unknown outcome.
@@ -136,7 +136,7 @@ checks raw badge bytes, cache staleness and expiry, signed limits, distinct
 concurrent counts, admin events, deletion during hits, 3,000 subscribers,
 refusal of stream 1,001 on one connection, a stalled reader, disconnects,
 unreachable, slow, paused and restarted Valkey, descriptor exhaustion,
-pipelined and oversized requests, 4,500 random wire inputs, slow clients and
+pipelined and oversized requests, 6,000 random wire inputs, slow clients and
 the final stats save. The memory test sends three blocks of 100,000 distinct
 keys and IPs and samples RSS after each block.
 
@@ -149,9 +149,9 @@ python tests/compare.py http://127.0.0.1:29382 http://127.0.0.1:29388
 python tests/compare.py http://127.0.0.1:29382 http://127.0.0.1:29388 --h2
 ```
 
-Both HTTP/1.1 and h2c matched all 2,386 requests, including malformed query
-escapes. The comparison excludes volatile headers, generated tokens and
-uptime fields. It does not check response header order. The end-to-end suite
+Both HTTP/1.1 and h2c matched all 2,477 requests, including malformed query
+escapes and raw characters such as `|`, `{`, `<` and `é`. The comparison
+excludes volatile headers, generated tokens and uptime fields. It does not check response header order. The end-to-end suite
 also checks the SVG bytes and the stored count for `?text=100%`, `?x=50%off`
 and `?a=%` on both protocols. It repeats the targets on one h2c connection
 with a 64-byte stream window.

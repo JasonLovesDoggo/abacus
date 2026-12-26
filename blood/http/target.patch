@@ -1,51 +1,66 @@
 --- a/http.blood
 +++ b/http.blood
-@@ -916,42 +916,36 @@
+@@ -395,6 +395,7 @@
+ /// there is none.
+ priv fn target_end(rx: [u8], from: u64, to: u64, mut query: u64) -> u64 requires from <= to && to <= rx.len ensures { r => r >= from && r <= to } {
+     let end = first_stopped_at(rx, to, from, .Target)
++    while end < to && rx[end] >= 128 { end = first_stopped_at(rx, to, end + 1, .Target) }
+     query = std.bytes.find_byte(rx, from, end, 63u8)
+     end
+ }
+@@ -916,49 +917,18 @@
      true
  }
-
+ 
 -/// RFC 3986 §§3.3–3.4: pchar plus '/' and '?'. Leave escapes encoded: splitting
 -/// after decoding would turn a data octet into a new path or query delimiter.
-+/// Abacus validates escapes after separating the path and the query.
-+/// Keep scanning every byte, including the bytes following a percent sign.
- priv fn uri_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+-priv fn uri_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
++/// Accepts what Go accepts in a target: anything but controls and spaces.
++/// Abacus decodes escapes itself, after separating the path and the query.
++priv fn target_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
      let at = from
      loop {
-         at = first_stopped_at(s, to, at, .Uri)
-         if at >= to { return true }
-         if s[at] != '%' { return false }
+-        at = first_stopped_at(s, to, at, .Uri)
+-        if at >= to { return true }
+-        if s[at] != '%' { return false }
 -        if to - at < 3 || std.enc.HEX_VALUES[s[at + 1].to_u64()] >= 16
 -            || std.enc.HEX_VALUES[s[at + 2].to_u64()] >= 16 { return false }
 -        at += 3
-+        at += 1
-     }
- }
-
- /// Like `uri_bytes_ok` for query bytes from the first `?` onward: also permits unencoded
- /// `[` and `]` (matching WHATWG, Bun, Node, Go, and nginx), while still rejecting controls,
+-    }
+-}
+-
+-/// Like `uri_bytes_ok` for query bytes from the first `?` onward: also permits unencoded
+-/// `[` and `]` (matching WHATWG, Bun, Node, Go, and nginx), while still rejecting controls,
 -/// spaces, `#`, `"`, `<`, `>`, `\`, backtick, `{`, `}`, `|`, `^`, non-ASCII, and bad `%` escapes.
-+/// spaces, `#`, `"`, `<`, `>`, `\`, backtick, `{`, `}`, `|`, `^`, and non-ASCII.
- priv fn query_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
-     let at: u64 = from
-     loop {
-         at = first_stopped_at(s, to, at, .Uri)
+-priv fn query_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+-    let at: u64 = from
+-    loop {
+-        at = first_stopped_at(s, to, at, .Uri)
++        at = first_stopped_at(s, to, at, .Target)
          if at >= to { return true }
-         let b: u8 = s[at]
+-        let b: u8 = s[at]
 -        if b == '[' || b == ']' {
-+        if b == '[' || b == ']' || b == '%' {
-             at += 1
+-            at += 1
 -        } else if b == '%' {
 -            if to - at < 3 || std.enc.HEX_VALUES[s[at + 1].to_u64()] >= 16
 -                || std.enc.HEX_VALUES[s[at + 2].to_u64()] >= 16 { return false }
 -            at += 3
-         } else {
-             return false
-         }
+-        } else {
+-            return false
+-        }
++        if s[at] < 128 { return false }
++        at += 1
      }
  }
-
+ 
 -/// Validates a request target or target suffix in `s[from..to]`: strict RFC 3986
-+/// Validates a request target or target suffix in `s[from..to]`: path syntax
- /// (`uri_bytes_ok`) before the first `?`, and `query_bytes_ok` from the first `?` to `to`.
- priv fn target_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
-     let q: u64 = std.bytes.find_byte(s, from, to, '?')
+-/// (`uri_bytes_ok`) before the first `?`, and `query_bytes_ok` from the first `?` to `to`.
+-priv fn target_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+-    let q: u64 = std.bytes.find_byte(s, from, to, '?')
+-    if q >= to { return uri_bytes_ok(s, from, to) }
+-    uri_bytes_ok(s, from, q) && query_bytes_ok(s, q, to)
+-}
+-
+ priv fn has_authority_port(rx: [u8], at: u64, end: u64) -> bool requires at <= end && end <= rx.len {
+     if at >= end { return false }
+     if rx[at] == 91u8 {

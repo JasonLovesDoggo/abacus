@@ -6,8 +6,7 @@
 Point the servers at different, empty Redis databases with rate limiting off.
 The first is the reference. Never point this at production.
 
-The corpus excludes raw <, > or " in URLs and font sizes that are NaN,
-hexadecimal or over 512. Malformed query escapes are tested on both protocols.
+The corpus excludes font sizes that are NaN, hexadecimal or over 512.
 """
 import http.client, itertools, json, re, sys, threading, time
 import ipaddress
@@ -24,6 +23,9 @@ MASKS = [
     (rb'"admin_key":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"', b'"admin_key":X'),
     (rb'"(uptime|db_uptime|shard|expired_keys__since_restart|key_misses__since_restart)":"[^"]*"', rb'"\1":X'),
 ]
+# Characters that belong escaped in a URL, but that clients send as they are.
+RAW = ["a|b", "{x}", "a^b", "a`b", "a\\b", "[a]", "a'b", "a<b>", 'a"b', "!*()", "a#b", "caf\u00e9", "\u65e5\u672c"]
+http.client.HTTPConnection._encode_request = lambda self, request: request.encode()
 local = threading.local()
 
 
@@ -125,6 +127,8 @@ def in_order():
               "?callback=a+b", "?callback=%zz&callback=ok", "?callback=a;b", "?x=1&callback=q"):
         t(get, f"/get/{ns}/one{q}")
         t(get, f"/hit/{ns}/one{q}")
+    for raw in RAW:
+        t(get, f"/hit/{ns}/one?callback={raw}")
     t(get, f"/info/{ns}/one")
     t(get, f"/info/{ns}/one/")
     t(post, f"/create/{ns}/made?initializer=41")
@@ -179,6 +183,7 @@ def stateless():
     cases += [("GET", f"/{a}/abc/{x}{s}", {}) for a in ("get", "hit") for x in names for s in ("", "/shield")]
     cases += [(m, f"/{a}/{x}/{y}", {}) for m, a in (("POST", "set"), ("GET", "info")) for x, y in
               itertools.chain(((n, "abc") for n in names), (("abc", n) for n in names)) if ":HOST" not in x + y or a == "info"]
+    cases += [("GET", p, {}) for x in RAW for p in (f"/get/{x}/abc", f"/get/abc/{x}", f"/info/abc/{x}/", f"/info/{x}", f"/get/abc/def/?q={x}")]
     cases += [("GET", f"/stream/abc/{x}", {}) for x in ("ab", "a%20b", "a" * 65)]
     urls = ["https://example.com", "http://a.co", "http://x", "ftp://x.com", "example.com", "https://" + "a" * 80 + ".com", "null",
             "https://exa mple.com", "https://example.com/a/b?c=d", "https://example.com:8080", "https://example.com/%20", "", "HTTPS://A.COM",
@@ -213,6 +218,7 @@ def badges():
              for t in texts]
     colors = ["fff", "FFF", "#fff", "ffffff", "red", "blue", "brightgreen", "zzz", "12", "1234567", "", "12345678", "rgb(1,2,3)", "0f0f", "<"]
     urls += [q(**{k: c}) for k in ("bgcolor", "textcolor") for c in colors]
+    urls += [f"text={raw}" for raw in RAW]
     urls += [""]
     return [("badge", "GET", f"/get/{ns}/{k}/shield?{u}", {}, []) for u in urls for k in ("big",)] + [
         ("badge", "GET", f"/{a}/{ns}/{k}/shield", {}, []) for a in ("get", "hit") for k in ("neg", "one")]

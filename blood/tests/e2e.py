@@ -141,7 +141,7 @@ def malformed_targets(s, db):
 
         n = 0
         for get in (lambda path: s.request(path)[:2], h2_get, h2_get):
-            for query in ("text=100%", "x=50%off", "a=%"):
+            for query in ("text=100%", "x=50%off", "a=%", "a=x|y{z}^`\\<\">[]"):
                 n += 1
                 db.conn.set(f"K:expected:badge{n}", n)
                 expected = s.request(f"/get/expected/badge{n}/shield")[:2]
@@ -240,13 +240,15 @@ def hostile(s):
     assert b"200 OK" in raw(s, b"POST /create/raw/one HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n" + req)
     assert b" 4" in raw(s, b"GET / HTTP/1.1\r\nHost: x\r\nX: " + b"x" * 100000 + b"\r\n\r\n")
     assert b" 4" in raw(s, b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 18446744073709551615\r\n\r\n")
+    assert s.request("/hit/abc/def")[0] == 200
     rng = random.Random(493)
     preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + bytes.fromhex("000000040000000000")
     cases = []
     for _ in range(1500):
         junk = rng.randbytes(rng.randrange(1, 256))
         frame = len(junk).to_bytes(3, "big") + bytes([rng.choice([1, 1, 1, 4, 5, 8, 9]), rng.choice([5, 4, 0, 255])]) + struct.pack("!I", 1)
-        cases.extend([junk, preface + frame + junk, b"GET /get/abc/" + junk + req[16:]])
+        cases.extend([junk, preface + frame + junk, b"GET /get/abc/" + junk + req[16:],
+                      b"GET /get/abc/def/shield?text=" + bytes(b for b in junk if b > 32) + req[16:]])
     with ThreadPoolExecutor(24) as pool:
         list(pool.map(lambda data: raw(s, data), cases))
     assert s.started()
@@ -312,4 +314,4 @@ if __name__ == "__main__":
             print("Valkey failures, reconnect and fd exhaustion passed", flush=True)
             with Server(db) as s:
                 hostile(s)
-            print("pipelining, limits, 4500 raw cases and slow clients passed", flush=True)
+            print("pipelining, limits, 6000 raw cases and slow clients passed", flush=True)

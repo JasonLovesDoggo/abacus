@@ -38,7 +38,7 @@ priv fn header(rx: std.bytes.Bytes, head: http.RequestHead, name: str) -> str {
 
 priv fn http1_headers(rx: std.bytes.Bytes, head: http.RequestHead, custom: str) -> Headers {
     Headers {
-        method: http.method_name(head.method), target: http.target(rx, head),
+        method: http.method_name(head.method), target: std.text.from_utf8_lossy(rx.view_span(head.target)),
         host: header(rx, head, "host"), origin: header(rx, head, "origin"),
         referer: header(rx, head, "referer"), auth: header(rx, head, "authorization"),
         forwarded: header(rx, head, "x-forwarded-for"), real: header(rx, head, "x-real-ip"),

@@ -59,10 +59,18 @@ pub fn reason(code: u64) -> str {
 }
 
 priv fn redirect(method: str, code: u64, move to: str) -> Reply {
-    let r = Reply { code, mime: "", location: move to }
+    let ascii = std.bytes.Bytes.new()
+    let bytes: [u8] = to
+    for b in bytes {
+        if b < 128 { ascii.push_byte(b) } else {
+            ascii.push_byte('%')
+            ascii.push_hex(b.to_u64(), 2, .Lower)
+        }
+    }
+    let r = Reply { code, mime: "", location: ascii.to_str() ?? "" }
     if method == "GET" || method == "HEAD" { r.mime = "text/html; charset=utf-8" }
     if method == "GET" {
-        let href = r.location.replace("&", "&amp;").replace("'", "&#39;").replace("\"", "&#34;")
+        let href = to.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&#34;")
         r.body = "<a href=\"$href\">${reason(code)}</a>.\n\n"
     }
     r
@@ -209,7 +217,7 @@ pub fn dispatch(mut a: App, mut c: Call, h: Headers, peer: str, metrics: bool) -
     let sep = h.target.find("?") ?? h.target.len()
     if sep < h.target.len() { c.raw = h.target[sep + 1..h.target.len()].clone() }
     let decoded = decode(h.target[0..sep].clone(), false)
-    if decoded.is_none() || h.target.contains("<") || h.target.contains(">") || h.target.contains("\"") {
+    if decoded.is_none() {
         return .Some(Reply { code: 400, mime: "text/plain; charset=utf-8", body: "400 Bad Request" })
     }
     let path = decoded ?? ""
