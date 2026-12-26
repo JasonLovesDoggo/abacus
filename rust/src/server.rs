@@ -648,7 +648,12 @@ impl Call<'_> {
                 )
             })?,
         };
-        let key = self.db_key(false)?;
+        let key = self.db_key(false).map_err(|mut r| {
+            if r.status() == StatusCode::OK {
+                *r.status_mut() = StatusCode::BAD_REQUEST;
+            }
+            r
+        })?;
         let admin = admin_name(&key);
         match self.app.redis.call(Command::Get, &[b"GET", &admin]).await {
             Ok(Value::Bytes(want)) if same(&want, token.as_bytes()) => {}

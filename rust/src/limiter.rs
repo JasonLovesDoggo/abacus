@@ -35,10 +35,10 @@ impl Limiter {
             return Decision { limited: false, remaining: LIMIT, reset: now + WINDOW };
         }
         let (last, hits) = clients.entry(ip).or_insert((now, 0));
-        let reset = *last + WINDOW;
-        if reset <= now {
-            *hits = 0;
+        if *last + WINDOW <= now {
+            (*last, *hits) = (now, 0);
         }
+        let reset = *last + WINDOW;
         if *hits >= LIMIT {
             return Decision { limited: true, remaining: 0, reset };
         }
@@ -50,9 +50,7 @@ impl Limiter {
     /// Forgets clients whose window has passed. Call it every few seconds.
     pub fn sweep(&self, now: i64) {
         let mut clients = self.clients.borrow_mut();
-        // Redis expired these after two windows, which showed in the reset
-        // header of the next request.
-        clients.retain(|_, (last, _)| *last + 2 * WINDOW > now);
+        clients.retain(|_, (last, _)| *last + WINDOW > now);
         if clients.capacity() > 4 * clients.len().max(1024) {
             clients.shrink_to_fit();
         }
@@ -85,9 +83,9 @@ mod tests {
         for i in 0..1000u32 {
             limiter.check(IpAddr::from(i.to_be_bytes()), 100);
         }
-        limiter.sweep(119);
+        limiter.sweep(109);
         assert_eq!(limiter.clients.borrow().len(), 1000);
-        limiter.sweep(120);
+        limiter.sweep(110);
         assert_eq!(limiter.clients.borrow().len(), 0);
     }
 }
