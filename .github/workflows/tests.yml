@@ -40,7 +40,9 @@ jobs:
       - name: Run Unit tests
         env:
           TESTING: "true" # without it, the main package's tests exit at once
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go test -race -cpu 1 ./h2c # one Go thread changes who runs first
 
       - name: Start Abacus server
         run: |

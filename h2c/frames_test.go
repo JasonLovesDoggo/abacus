@@ -67,6 +67,30 @@ func TestFlowControl(t *testing.T) {
 	require.Equal(t, "bc", string(last.Data()))
 }
 
+func TestCreditForManyStreams(t *testing.T) {
+	const streams, size = 200, 64 << 10
+	_, addr := listen(t, func(w http.ResponseWriter, r *http.Request) { w.Write(make([]byte, size)) })
+	f := raw(t, addr)
+	for i := range uint32(streams) {
+		request(t, f, 2*i+1, true)
+	}
+	received := 0
+	for received < 65535 { // the initial window of the connection
+		if data, ok := read(t, f).(*http2.DataFrame); ok {
+			received += len(data.Data())
+		}
+	}
+	for i := range uint32(streams) {
+		require.NoError(t, f.WriteWindowUpdate(2*i+1, size))
+	}
+	require.NoError(t, f.WriteWindowUpdate(0, streams*size))
+	for received < streams*size {
+		if data, ok := read(t, f).(*http2.DataFrame); ok {
+			received += len(data.Data())
+		}
+	}
+}
+
 func TestWindowOverflow(t *testing.T) {
 	_, addr := listen(t, func(w http.ResponseWriter, r *http.Request) {})
 	f := raw(t, addr)

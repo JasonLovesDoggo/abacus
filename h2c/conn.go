@@ -18,6 +18,7 @@ import (
 const (
 	maxStreams   = 1000
 	maxBody      = 64 << 10
+	maxQueued    = 256 << 10 // handlers wait while more than this is waiting to be written
 	idleTimeout  = 2 * time.Minute
 	writeTimeout = 10 * time.Second
 	errProtocol  = http2.ConnectionError(http2.ErrCodeProtocol)
@@ -144,6 +145,9 @@ func (c *conn) flush() {
 	for c.out.Len() > 0 {
 		c.out, c.batch = c.batch, c.out
 		c.controls, c.uncredited = 0, 0
+		if c.batch.Len() > maxQueued {
+			c.credit.Broadcast()
+		}
 		c.mu.Unlock()
 		c.SetWriteDeadline(time.Now().Add(writeTimeout))
 		_, err := c.Write(c.batch.Bytes())

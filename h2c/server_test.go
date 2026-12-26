@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,6 +116,26 @@ func TestResponses(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestParallelLargeResponses(t *testing.T) {
+	large := strings.Repeat("a", 1<<20)
+	_, addr := listen(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, large) })
+	c := client(t)
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Go(func() {
+			res, err := c.Get("http://" + addr)
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer res.Body.Close()
+			n, err := io.Copy(io.Discard, res.Body)
+			assert.NoError(t, err)
+			assert.EqualValues(t, len(large), n)
+		})
+	}
+	wg.Wait()
 }
 
 func TestStreamReset(t *testing.T) {

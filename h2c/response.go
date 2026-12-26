@@ -105,7 +105,15 @@ func (w *response) send(end bool) {
 	} else if end && (w.req.Method == "HEAD" || len(p) == 0) {
 		c.fr.WriteData(w.id, true, nil)
 	}
-	for len(p) > 0 && w.req.Method != "HEAD" {
+	for len(p) > 0 && w.req.Method != "HEAD" && c.streams[w.id] != nil {
+		if c.out.Len() > maxQueued {
+			c.flush()
+			// Another goroutine is writing. If the client is stuck, its write times out.
+			for c.out.Len() > maxQueued && c.streams[w.id] != nil {
+				c.credit.Wait()
+			}
+			continue
+		}
 		if c.window <= 0 || w.window <= 0 {
 			c.flush()
 			timeout := time.AfterFunc(writeTimeout, w.expire)
@@ -113,9 +121,7 @@ func (w *response) send(end bool) {
 				c.credit.Wait()
 			}
 			timeout.Stop()
-			if c.streams[w.id] == nil {
-				return
-			}
+			continue
 		}
 		n := min(len(p), c.frameSize, c.window, w.window)
 		c.window -= n
