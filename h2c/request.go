@@ -82,6 +82,9 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 	c.streams[id] = s
 	if f.StreamEnded() {
 		c.start(s)
+	} else if strings.EqualFold(h.Get("Expect"), "100-continue") {
+		w := response{c: c, stream: s, header: make(http.Header), status: http.StatusContinue}
+		w.writeHeaders(nil, false)
 	}
 	return nil
 }

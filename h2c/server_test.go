@@ -35,7 +35,7 @@ func listen(t *testing.T, h http.HandlerFunc) (*Server, string) {
 func client(t *testing.T) *http.Client {
 	var p http.Protocols
 	p.SetUnencryptedHTTP2(true)
-	c := &http.Client{Transport: &http.Transport{Protocols: &p}, Timeout: 3 * time.Second}
+	c := &http.Client{Transport: &http.Transport{Protocols: &p, ExpectContinueTimeout: time.Minute}, Timeout: 3 * time.Second}
 	t.Cleanup(c.CloseIdleConnections)
 	return c
 }
@@ -52,6 +52,7 @@ func TestProtocols(t *testing.T) {
 		req, err := http.NewRequest("POST", "http://"+addr+"/a?b=c", strings.NewReader("body"))
 		require.NoError(t, err)
 		req.Header.Set("X-Test", "ok")
+		req.Header.Set("Expect", "100-continue") // holds the body back until the server agrees
 		req.Host = "test.local"
 		res, err := c.Do(req)
 		require.NoError(t, err)
