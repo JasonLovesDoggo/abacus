@@ -67,10 +67,12 @@ func (sm *StatManager) RecordStat(path string, count int64) {
 				maxPaths))
 		}
 
-		// Create new counter
-		val = new(int64)
-		sm.stats.Store(path, val)
-		sm.pathCount.Add(1)
+		// Another request may have added the counter since Load. Storing a
+		// second one would throw away what the first has counted.
+		val, loaded = sm.stats.LoadOrStore(path, new(int64))
+		if !loaded {
+			sm.pathCount.Add(1)
+		}
 	}
 
 	// Update path counter atomically
