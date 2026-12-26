@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,5 +61,34 @@ func TestRecordStatDoesNotPileUpSaves(t *testing.T) {
 			t.Fatalf("after release: stats:Total=%q stats:hit=%q, want 500/500", total, hit)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The first requests to a path can arrive together. Each used to store its own
+// new counter, and all but the last one stored were lost.
+func TestFirstRequestsToAPathAreAllCounted(t *testing.T) {
+	previousTotal := atomic.LoadInt64(&Total)
+	t.Cleanup(func() { atomic.StoreInt64(&Total, previousTotal) })
+
+	const rounds, requests = 500, 16
+	for range rounds {
+		sm := &StatManager{saveReq: make(chan struct{}, 1)}
+		var ready, done sync.WaitGroup
+		ready.Add(1)
+		for range requests {
+			done.Go(func() {
+				ready.Wait()
+				sm.RecordStat("hit", 1)
+			})
+		}
+		ready.Done()
+		done.Wait()
+		counter, _ := sm.stats.Load("hit")
+		if got := atomic.LoadInt64(counter.(*int64)); got != requests {
+			t.Fatalf("counted %d of %d requests", got, requests)
+		}
+		if got := sm.pathCount.Load(); got != 1 {
+			t.Fatalf("one path was counted as %d towards the limit of %d", got, maxPaths)
+		}
 	}
 }
