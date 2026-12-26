@@ -89,12 +89,9 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 	return nil
 }
 
-func (c *conn) data(f *http2.DataFrame, s *stream) error {
-	if f.StreamID > c.last {
-		return errProtocol
-	}
-	// Return credit for padding too. Until the next write, all streams
-	// together can consume at most the initial connection window.
+// returnCredit lets the client send as much again, padding included. Until the
+// next write, all streams together can use at most the initial connection window.
+func (c *conn) returnCredit(f *http2.DataFrame) error {
 	if f.Length > 0 {
 		c.uncredited += int(f.Length)
 		if c.uncredited > 65535 {
@@ -102,6 +99,16 @@ func (c *conn) data(f *http2.DataFrame, s *stream) error {
 		}
 		c.fr.WriteWindowUpdate(0, f.Length)
 		c.controls++
+	}
+	return nil
+}
+
+func (c *conn) data(f *http2.DataFrame, s *stream) error {
+	if f.StreamID > c.last {
+		return errProtocol
+	}
+	if err := c.returnCredit(f); err != nil {
+		return err
 	}
 	if s == nil || s.cancel != nil {
 		c.reset(f.StreamID, http2.ErrCodeStreamClosed)

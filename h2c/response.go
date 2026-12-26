@@ -116,10 +116,19 @@ func (w *response) send(end bool) {
 		}
 		if c.window <= 0 || w.window <= 0 {
 			c.flush()
-			timeout := time.AfterFunc(writeTimeout, w.expire)
+			waiting := true
+			timeout := time.AfterFunc(writeTimeout, func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if waiting && (c.window <= 0 || w.window <= 0) && c.streams[w.id] != nil {
+					c.reset(w.id, http2.ErrCodeCancel)
+					c.flush()
+				}
+			})
 			for (c.window <= 0 || w.window <= 0) && c.streams[w.id] != nil {
 				c.credit.Wait()
 			}
+			waiting = false
 			timeout.Stop()
 			continue
 		}
@@ -128,16 +137,6 @@ func (w *response) send(end bool) {
 		w.window -= n
 		c.fr.WriteData(w.id, end && n == len(p), p[:n])
 		p = p[n:]
-	}
-}
-
-func (w *response) expire() {
-	c := w.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.streams[w.id] != nil && (c.window <= 0 || w.window <= 0) {
-		c.reset(w.id, http2.ErrCodeCancel)
-		c.flush()
 	}
 }
 

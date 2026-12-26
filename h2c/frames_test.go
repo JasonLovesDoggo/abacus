@@ -117,6 +117,11 @@ func TestShutdown(t *testing.T) {
 	require.Equal(t, http2.ErrCodeNo, goaway.ErrCode)
 	require.ErrorIs(t, <-done, context.DeadlineExceeded)
 	require.Len(t, called, 1)
+	request(t, f, 3, false) // sent before the client saw the GOAWAY
+	require.NoError(t, f.WriteData(3, true, []byte("late")))
+	update := read(t, f).(*http2.WindowUpdateFrame)
+	require.Zero(t, update.StreamID)
+	require.EqualValues(t, 4, update.Increment)
 	require.NoError(t, f.WriteWindowUpdate(1, 2))
 	last := read(t, f).(*http2.DataFrame)
 	require.True(t, last.StreamEnded())

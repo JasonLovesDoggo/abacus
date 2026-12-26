@@ -184,6 +184,9 @@ func (c *conn) frame(f http2.Frame, first bool) error {
 	}
 	id := f.Header().StreamID
 	if id > c.last && (c.draining || c.peerDone) {
+		if data, ok := f.(*http2.DataFrame); ok {
+			return c.returnCredit(data)
+		}
 		return nil
 	}
 	s := c.streams[id]
