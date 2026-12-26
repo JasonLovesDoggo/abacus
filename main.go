@@ -218,6 +218,9 @@ func CreateRouter() *gin.Engine {
 	gin.DefaultErrorWriter = asyncOut
 
 	r := gin.Default()
+	// Without this, the client IP is the first X-Forwarded-For entry, which
+	// clients can set to anything. That picks their rate limit bucket.
+	r.TrustedPlatform = os.Getenv("CLIENT_IP_HEADER")
 
 	if gin.Mode() == gin.DebugMode {
 		// In debug, expose pprof on the main router for convenience.
