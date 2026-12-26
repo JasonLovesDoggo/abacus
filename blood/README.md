@@ -14,7 +14,7 @@ repository root with a private Valkey on localhost.
 blood/install.sh "$HOME/.local/blood-0.0.23"
 export PATH="$HOME/.local/blood-0.0.23:$PATH" BLOOD_JOBS=3
 cd blood
-blood pkg fetch
+./http/prepare.sh
 blood check
 blood lint
 blood test
@@ -36,6 +36,32 @@ rate limiting. Set `RATE_LIMIT_ENABLED=true` to limit callers. Use
 the first valid chain in X-Forwarded-For, X-Real-IP or the socket peer
 determines the address. Only trust these headers behind a trusted proxy.
 Keep the metrics port private. Both HTTP ports use cleartext.
+
+### Request-target compatibility
+
+Run `./http/prepare.sh` once per checkout and again after changing the patch
+or the toolchain. It runs `blood pkg fetch`, reads Blood 0.0.23 at
+`f3fc22cb0beab5bef698feaf274a7d472deb61af` from the same Git mirror as
+Redis (or fetches that commit), and verifies the SHA-256 of the selected
+sources. Seven files and a small set of shared helpers go into the ignored
+`http/generated/` directory. The [patch](http/target.patch) applies only
+there. The workspace keeps the [MIT license](http/LICENSE). The local HTTP
+package has no host capabilities. Two large-copy advisories from lint refer
+to upstream HTTP/2 types.
+
+Blood checks the request target before either public HTTP/2 receive API can
+hand it to the application. The patch lets the server interpret percent signs
+after separating the path and query. All other byte checks still apply.
+A malformed path gets 400. A malformed query pair is skipped. Thus
+`/hit/probe/key/shield?text=100%` counts one hit and renders the default
+label. The original bytes and HTTP/2 framing, HPACK tables, stream handling
+and flow control stay intact. Fly's `h2_backend` can remain enabled.
+
+When the upstream parser allows this behavior, restore the official
+`http` dependency and workspace grants from `59b4d52`, regenerate
+`package.lock`, replace the preparation step in CI and the container with
+`blood pkg fetch`, and remove the local HTTP package and license copy.
+Run both comparisons and the malformed-target tests before dropping the patch.
 
 ## How it works
 
@@ -74,11 +100,10 @@ As in Rust, the limiter leaves Go's `R:` keys alone.
    during a rollout. There are limits of 16,384 subscribers and 8,192 sockets.
    A blocked socket can time out after 30 seconds. Idle connections without
    streams time out after 90 seconds. Incomplete HTTP/1 heads have 10 seconds.
-4. Blood's HTTP/2 package resets streams with malformed percent escapes
-   before dispatch. HTTP/1 skips malformed query pairs like Go. Both protocols
-   have stricter request-target checks than Go, including raw angle brackets
-   and double quotes. The server caps incoming heads at 64 KiB and bodies at
-   1 MiB. HTTP/1 accepts the methods implemented by the Blood parser.
+4. Malformed percent escapes in paths get 400 even where Go resets an h2c
+   stream. Both protocols reject raw angle brackets and double quotes.
+   The server caps incoming heads at 64 KiB and bodies at 1 MiB. HTTP/1
+   accepts the methods implemented by the Blood parser.
 5. Unresolvable admin keys give one error. Counter updates preserve the full
    signed 64-bit value. The Go server can round Lua numbers or retry uncertain
    hits. Clients should treat a 500 after a write as an unknown outcome.
@@ -122,17 +147,43 @@ Use loopback only. With Go on 29382 and the image on 29388, run from `blood/`.
 ```sh
 python tests/compare.py http://127.0.0.1:29382 http://127.0.0.1:29388
 python tests/compare.py http://127.0.0.1:29382 http://127.0.0.1:29388 --h2
-python tests/compare.py http://127.0.0.1:29382 http://127.0.0.1:29388 --h2 --valid-targets
 ```
 
-HTTP/1.1 matched all 2,386 requests. The full h2c run reports six differences
-and exits nonzero. Two `?callback=%zz&callback=ok` requests reset. One was a
-hit, so two later hits and two info replies differ by one. Omitting only those
-two malformed targets matches all 2,384 remaining requests. No unexplained
-differences were observed. The comparison excludes volatile headers, generated
-tokens and uptime fields. It does not check the order of response headers.
+Both HTTP/1.1 and h2c matched all 2,386 requests, including malformed query
+escapes. The comparison excludes volatile headers, generated tokens and
+uptime fields. It does not check response header order. The end-to-end suite
+also checks the SVG bytes and the stored count for `?text=100%`, `?x=50%off`
+and `?a=%` on both protocols. It repeats the targets on one h2c connection
+with a 64-byte stream window.
 
 ## Measurements
+
+### Percent escape fix
+
+[Six alternating rounds](results/target.jsonl) compared the release builds
+from `59b4d52` and `fbc7ff1` on the same host. The full mix was noisy,
+so we also ran [ten more pairs](results/target-full.jsonl) for that case.
+Each sample used four h2c connections and 64 workers for two seconds.
+The table shows the median server CPU in µs/request and range for all runs,
+then the median percentage change within each pair (after / before − 1).
+
+| Workload | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| Production mix, 16 pairs | 5.510 (4.13–8.03) | 5.935 (4.07–7.63) | −1.2% |
+| Badges, 6 pairs | 5.715 (4.85–7.01) | 5.430 (4.58–6.93) | −2.5% |
+
+The full-mix median rose, but nine of 16 pairs used less CPU after the fix.
+Across all requests the full-mix mean changed from 5.39 to 5.49 µs. The
+spread leaves a small change in either direction unresolved. Badge CPU fell
+in every pair. No transport failures or 5xx replies occurred. To repeat with
+the load generator below, set `OLD` to the release binary from `59b4d52`.
+
+```sh
+CASES=full,badge ROUNDS=6 python tests/measure.py before="$OLD" after=./abacus
+CASES=full ROUNDS=10 python tests/measure.py before="$OLD" after=./abacus
+```
+
+### Original comparison before the percent escape fix
 
 Server CPU in µs per completed request, except for the last row in cores.
 Each entry is the median of three interleaved runs with the full range.
