@@ -1,32 +1,18 @@
 package utils
 
-import (
-	"log"
-	"maps"
-	"slices"
-	"sync"
-)
+import "sync"
+
+// ValueEventServer sends new values of counters to the clients that stream them.
+var ValueEventServer = NewValueEventServer()
 
 type ValueEvent struct {
-	Message      chan KeyValue
-	TotalClients map[string]map[chan int]bool
-	Mu           sync.RWMutex
-	closed       bool // no more streams, the server is stopping
-}
-
-type KeyValue struct {
-	Key   string
-	Value int
+	mu      sync.RWMutex
+	clients map[string]map[chan int]bool // by counter
+	closed  bool                         // no more streams, the server is stopping
 }
 
 func NewValueEventServer() *ValueEvent {
-	event := &ValueEvent{
-		// Buffered, so requests don't wait for the fan-out.
-		Message:      make(chan KeyValue, 20000),
-		TotalClients: make(map[string]map[chan int]bool),
-	}
-	go event.listen()
-	return event
+	return &ValueEvent{clients: make(map[string]map[chan int]bool)}
 }
 
 // Subscribe registers a client for updates to key. Pass the channel to
@@ -34,106 +20,85 @@ func NewValueEventServer() *ValueEvent {
 // falls too far behind.
 func (v *ValueEvent) Subscribe(key string) chan int {
 	client := make(chan int, 100)
-	v.Mu.Lock()
-	defer v.Mu.Unlock()
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.closed {
 		close(client)
 		return client
 	}
-	if v.TotalClients[key] == nil {
-		v.TotalClients[key] = make(map[chan int]bool)
+	if v.clients[key] == nil {
+		v.clients[key] = make(map[chan int]bool)
 	}
-	v.TotalClients[key][client] = true
+	v.clients[key][client] = true
 	return client
 }
 
 // Unsubscribe removes a client and closes its channel. It does nothing if the
 // client is already gone.
 func (v *ValueEvent) Unsubscribe(key string, client chan int) {
-	v.Mu.Lock()
-	defer v.Mu.Unlock()
-	if !v.TotalClients[key][client] {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.clients[key][client] {
 		return
 	}
-	delete(v.TotalClients[key], client)
+	delete(v.clients[key], client)
 	close(client)
-	if len(v.TotalClients[key]) == 0 {
-		delete(v.TotalClients, key)
+	if len(v.clients[key]) == 0 {
+		delete(v.clients, key)
 	}
 }
 
-func (v *ValueEvent) listen() {
-	for keyValue := range v.Message {
-		// Hold the lock while sending. CloseStream closes these channels under
-		// the write lock, and sending on a closed channel panics. The sends
-		// never block, so the lock is held only briefly.
-		v.Mu.RLock()
-		var slow []chan int
-		for client := range v.TotalClients[keyValue.Key] {
-			select {
-			case client <- keyValue.Value:
-			default:
-				SSEClientDrops.Add(1)
-				slow = append(slow, client)
-			}
-		}
-		v.Mu.RUnlock()
-		for _, client := range slow {
-			v.Unsubscribe(keyValue.Key, client)
+// Send passes a new value on to the clients of a counter. It never waits for
+// them: a client that is too far behind is dropped.
+func (v *ValueEvent) Send(key string, value int) {
+	// Hold the lock while sending. Channels are closed under the write lock, and
+	// sending on a closed channel panics.
+	v.mu.RLock()
+	var slow []chan int
+	for client := range v.clients[key] {
+		select {
+		case client <- value:
+		default:
+			slow = append(slow, client)
 		}
 	}
-}
-
-func (v *ValueEvent) CountClientsForKey(key string) int {
-	v.Mu.RLock()
-	defer v.Mu.RUnlock()
-
-	if clients, exists := v.TotalClients[key]; exists {
-		return len(clients)
-	}
-	return 0
-}
-
-// Global event server
-var ValueEventServer *ValueEvent
-
-func init() {
-	ValueEventServer = NewValueEventServer()
-}
-
-// When you want to update a value and notify clients for a specific key
-func SetStream(dbKey string, newValue int) {
-	// Use a non-blocking send with default case to prevent blocking
-	select {
-	case ValueEventServer.Message <- KeyValue{Key: dbKey, Value: newValue}:
-		// Message sent successfully
-	default:
-		SSEMessageDrops.Add(1)
-		log.Printf("Warning: Message channel full, update for key %s dropped", dbKey)
+	v.mu.RUnlock()
+	for _, client := range slow {
+		SSEClientDrops.Inc()
+		v.Unsubscribe(key, client)
 	}
 }
 
-// CloseAllStreams ends every open stream, and any opened later. For shutdown.
-func CloseAllStreams() {
-	ValueEventServer.Mu.Lock()
-	ValueEventServer.closed = true
-	keys := slices.Collect(maps.Keys(ValueEventServer.TotalClients))
-	ValueEventServer.Mu.Unlock()
-	for _, key := range keys {
-		CloseStream(key)
+// Close ends every stream of a counter.
+func (v *ValueEvent) Close(key string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.close(key)
+}
+
+// CloseAll ends every open stream, and any opened later. For shutdown.
+func (v *ValueEvent) CloseAll() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.closed = true
+	for key := range v.clients {
+		v.close(key)
 	}
 }
 
-func CloseStream(dbKey string) {
-	ValueEventServer.Mu.Lock()
-	clients := ValueEventServer.TotalClients[dbKey]
-	delete(ValueEventServer.TotalClients, dbKey)
-	for clientChan := range clients {
-		close(clientChan)
+func (v *ValueEvent) close(key string) {
+	for client := range v.clients[key] {
+		close(client)
 	}
-	ValueEventServer.Mu.Unlock()
+	delete(v.clients, key)
+}
 
-	if len(clients) > 0 {
-		log.Printf("Closed all streams for key %s (%d clients)", dbKey, len(clients))
+// Count returns how many counters are streamed, and to how many clients.
+func (v *ValueEvent) Count() (keys, clients int) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	for _, c := range v.clients {
+		clients += len(c)
 	}
+	return len(v.clients), clients
 }

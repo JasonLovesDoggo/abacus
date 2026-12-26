@@ -2,7 +2,10 @@ package utils
 
 import "time"
 
-const BaseTTLPeriod = time.Hour * 24 * 7 * 4 * 6 // 6 months
+const (
+	BaseTTLPeriod  = time.Hour * 24 * 7 * 4 * 6 // 6 months
+	BaseTTLSeconds = int(BaseTTLPeriod / time.Second)
 
-const MinLength = 3
-const MaxLength = 64
+	MinLength = 3
+	MaxLength = 64
+)
