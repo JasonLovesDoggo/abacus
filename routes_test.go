@@ -6,13 +6,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func init() {
@@ -31,40 +30,11 @@ func init() {
 
 	if os.Getenv("TESTING") != "true" {
 		fmt.Println("Running tests in non-testing mode. Exiting... (hint: set TESTING=true in .env)")
-		os.Exit(0)
+		os.Exit(1) // 0 would report a pass without running anything
 	}
 	if !errors.Is(Client.Get(context.Background(), "K:stats:Total").Err(), redis.Nil) {
 		fmt.Println("Running tests on a non-empty database. Exiting...")
-		os.Exit(0)
-	}
-}
-
-// mockResponseWriter wraps httptest.ResponseRecorder to implement http.CloseNotifier.
-type mockResponseWriter struct {
-	*httptest.ResponseRecorder
-	closeNotifyCh chan bool
-}
-
-// CloseNotify satisfies the CloseNotifier interface.
-func (m *mockResponseWriter) CloseNotify() <-chan bool {
-	return m.closeNotifyCh
-}
-
-// Hijack satisfies the http.Hijacker interface.
-func (m *mockResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return nil, nil, http.ErrNotSupported
-}
-
-// Flush satisfies the http.Flusher interface.
-func (m *mockResponseWriter) Flush() {
-	m.ResponseRecorder.Flush()
-}
-
-// NewMockResponseWriter creates a new mockResponseWriter.
-func newMockResponseWriter() *mockResponseWriter {
-	return &mockResponseWriter{
-		ResponseRecorder: httptest.NewRecorder(),
-		closeNotifyCh:    make(chan bool, 1),
+		os.Exit(1)
 	}
 }
 
@@ -566,75 +536,30 @@ func TestUpdateByView(t *testing.T) {
 }
 
 func TestStreamValueView(t *testing.T) {
-	r := setupTestRouter()
+	// A real server, because a recorder can't be read while it is written to.
+	server := httptest.NewServer(setupTestRouter())
+	defer server.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
 
-	t.Run("Stream updates for existing key", func(t *testing.T) {
-		// Create a key first
-		createW := httptest.NewRecorder()
-		createReq, _ := http.NewRequest("POST", "/create/test/stream_key", nil)
-		r.ServeHTTP(createW, createReq)
+	resp, err := client.Post(server.URL+"/create/test/stream_key", "", nil)
+	require.NoError(t, err)
+	resp.Body.Close()
 
-		// Start streaming using a custom response writer
-		w := newMockResponseWriter()
-		req, _ := http.NewRequest("GET", "/stream/test/stream_key", nil)
+	stream, err := client.Get(server.URL + "/stream/test/stream_key")
+	require.NoError(t, err)
+	defer stream.Body.Close()
+	events := bufio.NewReader(stream.Body)
+	for value := range 3 {
+		event, err := events.ReadString('\n')
+		require.NoError(t, err)
+		assert.Equal(t, fmt.Sprintf("data: {\"value\":%d}\n", value), event)
+		_, err = events.ReadString('\n')
+		require.NoError(t, err)
 
-		// Create a new context with cancellation
-		requestCtx, cancelFunc := context.WithCancel(req.Context())
-		req = req.WithContext(requestCtx)
-
-		// Channel to signal test completion
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			r.ServeHTTP(w, req)
-		}()
-
-		// Wait for initial response
-		waitForContains := func(w *mockResponseWriter, expected string, timeout time.Duration) bool {
-			deadline := time.Now().Add(timeout)
-			for time.Now().Before(deadline) {
-				if strings.Contains(w.Body.String(), expected) {
-					return true
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			return false
-		}
-
-		if !waitForContains(w, "data:", 500*time.Millisecond) {
-			t.Fatal("Initial SSE connection not established in time")
-		}
-
-		// Hit the key to generate updates
-		hitReq, _ := http.NewRequest("GET", "/hit/test/stream_key", nil)
-
-		// Trigger updates
-		hitW := httptest.NewRecorder()
-		r.ServeHTTP(hitW, hitReq)
-
-		// Check for value 1 with timeout
-		if !waitForContains(w, "data: {\"value\":1}\n\n", 500*time.Millisecond) {
-			t.Fatal("Did not receive first update in time")
-		}
-
-		r.ServeHTTP(hitW, hitReq) // Hit it again
-
-		// Check for value 2 with timeout
-		if !waitForContains(w, "data: {\"value\":2}\n\n", 500*time.Millisecond) {
-			t.Fatal("Did not receive second update in time")
-		}
-
-		// Signal the stream to stop
-		cancelFunc()
-
-		// Wait for goroutine to finish with timeout
-		select {
-		case <-done:
-			// Test completed successfully
-		case <-time.After(1 * time.Second):
-			t.Fatal("Test timed out waiting for stream to close")
-		}
-	})
+		resp, err := client.Get(server.URL + "/hit/test/stream_key")
+		require.NoError(t, err)
+		resp.Body.Close()
+	}
 }
 
 // TTL refresh: /hit and /get push a key's TTL back out to BaseTTLPeriod in
