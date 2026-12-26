@@ -18,7 +18,9 @@ const nameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
 
 // Fail answers the request with an error message.
 func Fail(c *gin.Context, status int, message string) {
-	c.JSON(status, gin.H{"error": message})
+	c.JSON(status, struct {
+		Error string `json:"error"`
+	}{message})
 }
 
 // CounterKey returns the Redis key of the counter named in the URL. If the name
