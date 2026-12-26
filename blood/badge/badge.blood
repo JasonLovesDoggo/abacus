@@ -16,13 +16,18 @@ pub struct Error {
 }
 
 pub struct Badges {
-    priv fonts: Vec<Vec<u8>>
+    priv fonts: Vec<Font>
 }
 
 /// Supply the ten TTF files in ASCII filename order, starting with Arial.ttf.
 pub fn Badges.new(move fonts: Vec<Vec<u8>>) -> Badges fails { Error } {
     if fonts.len() != 10 { fail Error { text: "expected ten fonts" } }
-    Badges { fonts: move fonts }
+    let parsed: Vec<Font> = []
+    for i in 0..10 {
+        let data = fonts.replace(i, []) ?? []
+        parsed.push(parse_font(move data)?)
+    }
+    Badges { fonts: move parsed }
 }
 
 /// Reuse an output buffer. It is cleared before rendering.

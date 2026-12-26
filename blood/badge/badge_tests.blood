@@ -1,0 +1,22 @@
+namespace badge
+
+priv fn fixture() -> Badges needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let files: Vec<Vec<u8>> = []
+    let root = if std.sys.Fs.exists("../assets/fonts")? { "../assets/fonts" }
+    else if std.sys.Fs.exists("../../assets/fonts")? { "../../assets/fonts" } else { "assets/fonts" }
+    for name in ["Arial", "Arial_Bold", "Arial_Bold_Italic", "Arial_Italic", "Courier_New", "JetBrainsMono", "Verdana", "Verdana_Bold", "Verdana_Bold_Italic", "Verdana_Italic"] {
+        files.push(std.sys.Fs.read("$root/$name.ttf")?)
+    }
+    Badges.new(move files)?
+}
+
+test "font data" {
+    provide { std.sys.Host } {
+        let b = fixture()?
+        for f in b.fonts {
+            let i = glyph_index(f, 65)
+            assert i > 0
+            assert hinted(f, 704, i, true)? > 0
+        }
+    }
+}

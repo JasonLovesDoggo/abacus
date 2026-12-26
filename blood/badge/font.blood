@@ -1,0 +1,139 @@
+// Based on github.com/golang/freetype/truetype, Copyright 2010 The Freetype-Go Authors.
+// See FTL.txt. Only the tables needed for hinted advances are read.
+namespace badge
+
+@derive(Copy)
+priv struct Span {
+    at: u64 = 0
+    end: u64 = 0
+}
+
+priv struct Font {
+    data: Vec<u8>
+    em: i32
+    ascent: i32
+    descent: i32
+    asc: i32
+    desc: i32
+    metrics: u64
+    twilight: u64
+    storage: u64
+    stack: u64
+    long_offsets: bool
+    cmap: u64
+    cvt: Span
+    prep: Span
+    fpgm: Span
+    hdmx: Span
+    loca: u64
+    glyf: u64
+    hmtx: u64
+}
+
+priv fn word(d: [u8], i: u64) -> u64 {
+    d[i].to_u64() << 8 | d[i + 1].to_u64()
+}
+
+priv fn signed(d: [u8], i: u64) -> i32 {
+    word(d, i).to_i16().to_i32()
+}
+
+priv fn long_word(d: [u8], i: u64) -> u64 {
+    word(d, i) << 16 | word(d, i + 2)
+}
+
+priv fn table(d: [u8], tag: str, minimum: u64) -> Span fails { Error } {
+    for i in 0..word(d, 4) {
+        let pos = 12 + 16 * i
+        if d[pos..pos + 4].eq(tag) {
+            let at = long_word(d, pos + 8)
+            let size = long_word(d, pos + 12)
+            if size < minimum || at + size > d.len() { fail Error { text: "invalid $tag table" } }
+            return Span { at, end: at + size }
+        }
+    }
+    if minimum != 0 { fail Error { text: "missing $tag table" } }
+    Span {}
+}
+
+// The ten bundled TTFs are trusted. Keep their original storage and read the
+// segment arrays in place, including idRangeOffset relative to its own word.
+priv fn parse_font(move d: Vec<u8>) -> Font fails { Error } {
+    if d.len() < 12 || 12 + word(d, 4) * 16 > d.len() { fail Error { text: "bad font directory" } }
+    let head = table(d, "head", 54)?.at
+    let hhea = table(d, "hhea", 36)?.at
+    let maxp = table(d, "maxp", 26)?.at
+    let os = table(d, "OS/2", 72)?.at
+    let base = table(d, "cmap", 4)?.at
+    let cmap: u64 = 0
+    for i in 0..word(d, base + 2) {
+        let pos = base + 4 + 8 * i
+        let id = long_word(d, pos)
+        if id == 3 || id == 4 {
+            cmap = base + long_word(d, pos + 4)
+            break
+        }
+        if id == 0x30000 || id == 0x30001 || id == 0x3000a {
+            cmap = base + long_word(d, pos + 4)
+        }
+    }
+    if cmap == 0 || (word(d, cmap) != 4 && word(d, cmap) != 12) || word(d, head + 18) == 0 {
+        fail Error { text: "unsupported font" }
+    }
+    Font {
+        em: word(d, head + 18).to_i32()
+        ascent: signed(d, hhea + 4)
+        descent: -signed(d, hhea + 6)
+        asc: signed(d, os + 68)
+        desc: signed(d, os + 70)
+        metrics: word(d, hhea + 34)
+        twilight: word(d, maxp + 16) + 4
+        storage: (word(d, maxp + 18) + 15) & ~15
+        stack: (word(d, maxp + 24) + 255) & ~255
+        long_offsets: word(d, head + 50) == 1
+        cmap
+        cvt: table(d, "cvt ", 0)?
+        prep: table(d, "prep", 0)?
+        fpgm: table(d, "fpgm", 0)?
+        hdmx: table(d, "hdmx", 0)?
+        loca: table(d, "loca", 2)?.at
+        glyf: table(d, "glyf", 1)?.at
+        hmtx: table(d, "hmtx", 4)?.at
+        data: move d
+    }
+}
+
+priv fn glyph_index(f: Font, c: u64) -> u64 {
+    let d = f.data.view_of()
+    let base = f.cmap
+    let wide = word(d, base) == 12
+    let n = if wide { long_word(d, base + 12) } else { word(d, base + 6) / 2 }
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let pos = base + 16 + 12 * mid
+        let a = base + 16 + 2 * (n + mid)
+        let start = if wide { long_word(d, pos) } else { word(d, a) }
+        let end = if wide { long_word(d, pos + 4) } else { word(d, base + 14 + 2 * mid) }
+        if c < start { hi = mid }
+        else if c > end { lo = mid + 1 }
+        else if wide { return (long_word(d, pos + 8) + c - start) & 65535 }
+        else {
+            let offset = a + 4 * n
+            let delta = word(d, offset)
+            if delta == 0 { return (c + word(d, a + 2 * n)) & 65535 }
+            return word(d, offset + delta + 2 * (c - start))
+        }
+    }
+    0
+}
+
+priv fn scaled(em: i32, scale: i32, value: i32) -> i32 {
+    let x = scale.wrapping_mul(value)
+    x.wrapping_add(if x < 0 { -(em / 2) } else { em / 2 }) / em
+}
+
+priv fn glyph_offset(f: Font, i: u64) -> u64 {
+    f.glyf + if f.long_offsets { long_word(f.data, f.loca + 4 * i) } else { 2 * word(f.data, f.loca + 2 * i) }
+}
