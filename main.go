@@ -358,6 +358,9 @@ func main() {
 		// above them on a shared proxy connection.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
 	}
+	// Shutdown waits for requests in progress, and streams never finish on
+	// their own.
+	srv.RegisterOnShutdown(utils.CloseAllStreams)
 	fmt.Println("Listening on port " + getEnv("PORT", "8080"))
 
 	go func() {
@@ -370,16 +373,17 @@ func main() {
 	<-ctx.Done()
 	log.Println("Shutdown signal received")
 
-	// Signal StatsManager to save and wait for completion
-	log.Println("Signaling stats manager to save data...")
-	utils.ServerClose <- true
+	// Stop accepting and let requests in progress finish. Fly kills the
+	// process 5 seconds after SIGTERM, so leave time to save the stats.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Some requests did not finish in time: %v", err)
+	}
 
-	// Wait for the response on the same channel
-	log.Println("Waiting for stats manager to complete...")
-	<-utils.ServerClose
-	log.Println("Stats saving confirmed complete")
+	utils.StatsManager.Save()
 
-	// Now close Redis connections
+	// Nothing uses Redis any more.
 	log.Println("Closing Redis connections...")
 	if Client != nil {
 		if err := Client.Close(); err != nil {
@@ -390,19 +394,6 @@ func main() {
 		if err := RateLimitClient.Close(); err != nil {
 			log.Printf("Error closing Redis rate limit client: %v", err)
 		}
-	}
-
-	// Shut down the HTTP server
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatal("Server Shutdown:", err)
-	}
-
-	<-shutdownCtx.Done()
-	if errors.Is(shutdownCtx.Err(), context.DeadlineExceeded) {
-		log.Println("Shutdown timeout of 5 seconds exceeded")
 	}
 	log.Println("Server exiting")
 }
