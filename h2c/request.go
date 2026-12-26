@@ -1,0 +1,170 @@
+package h2c
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/net/http/httpguts"
+	"golang.org/x/net/http2"
+)
+
+func hopHeader(name string) bool {
+	switch name {
+	case "connection", "proxy-connection", "keep-alive", "transfer-encoding", "upgrade":
+		return true
+	}
+	return false
+}
+
+func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
+	id := f.StreamID
+	if id%2 == 0 || (id <= c.last && s == nil) {
+		return errProtocol
+	}
+	trailers := s != nil
+	if !trailers {
+		c.last = id
+		if len(c.streams) >= maxStreams || c.running >= maxStreams {
+			c.reset(id, http2.ErrCodeRefusedStream)
+			return nil
+		}
+	} else if s.cancel != nil {
+		c.reset(id, http2.ErrCodeStreamClosed)
+		return nil
+	}
+	badTrailers := trailers && (!f.StreamEnded() || len(f.PseudoFields()) != 0)
+	if f.Truncated || f.Priority.StreamDep == id || badTrailers {
+		c.reset(id, http2.ErrCodeProtocol)
+		return nil
+	}
+	h := make(http.Header)
+	for _, field := range f.RegularFields() {
+		if hopHeader(field.Name) || (field.Name == "te" && !strings.EqualFold(field.Value, "trailers")) {
+			c.reset(id, http2.ErrCodeProtocol)
+			return nil
+		}
+		h.Add(field.Name, field.Value)
+	}
+	if trailers {
+		s.req.Trailer = h
+		c.start(s)
+		return nil
+	}
+	method, path, scheme := f.PseudoValue("method"), f.PseudoValue("path"), f.PseudoValue("scheme")
+	u, err := url.ParseRequestURI(path)
+	if err != nil || !httpguts.ValidHeaderFieldName(method) ||
+		(scheme != "http" && scheme != "https") || f.PseudoValue("protocol") != "" {
+		c.reset(id, http2.ErrCodeProtocol)
+		return nil
+	}
+	host := f.PseudoValue("authority")
+	if host == "" {
+		host = h.Get("Host")
+	}
+	if !httpguts.ValidHostHeader(host) {
+		c.reset(id, http2.ErrCodeProtocol)
+		return nil
+	}
+	h.Del("Host")
+	if cookies := h.Values("Cookie"); len(cookies) > 1 {
+		h.Set("Cookie", strings.Join(cookies, "; "))
+	}
+	req := &http.Request{
+		Method: method, URL: u, RequestURI: path, Host: host, Header: h,
+		Proto: "HTTP/2.0", ProtoMajor: 2, RemoteAddr: c.RemoteAddr().String(), Body: http.NoBody,
+	}
+	s = &stream{id: id, window: c.initial, req: req}
+	c.streams[id] = s
+	if f.StreamEnded() {
+		c.start(s)
+	} else if strings.EqualFold(h.Get("Expect"), "100-continue") {
+		w := response{c: c, stream: s, header: make(http.Header), status: http.StatusContinue}
+		w.writeHeaders(nil, false)
+	}
+	return nil
+}
+
+func (c *conn) data(f *http2.DataFrame, s *stream) error {
+	if f.StreamID > c.last {
+		return errProtocol
+	}
+	// Return credit for padding too. Until the next write, all streams
+	// together can consume at most the initial connection window.
+	if f.Length > 0 {
+		c.uncredited += int(f.Length)
+		if c.uncredited > 65535 {
+			return errFlow
+		}
+		c.fr.WriteWindowUpdate(0, f.Length)
+		c.controls++
+	}
+	if s == nil || s.cancel != nil {
+		c.reset(f.StreamID, http2.ErrCodeStreamClosed)
+		return nil
+	}
+	if s.body.Len()+len(f.Data()) > maxBody {
+		w := response{c: c, stream: s, header: make(http.Header), status: http.StatusRequestEntityTooLarge}
+		w.writeHeaders(nil, true)
+		if !f.StreamEnded() {
+			c.fr.WriteRSTStream(s.id, http2.ErrCodeNo)
+		}
+		c.remove(s.id)
+		return nil
+	}
+	s.body.Write(f.Data())
+	if f.StreamEnded() {
+		c.start(s)
+	} else if f.Length > 0 {
+		c.fr.WriteWindowUpdate(s.id, f.Length)
+		c.controls++
+	}
+	return nil
+}
+
+// Abacus only takes small bodies. Wait for END_STREAM so the reader never
+// has to wait for a handler to consume DATA.
+func (c *conn) start(s *stream) {
+	r := s.req
+	r.ContentLength = int64(s.body.Len())
+	if values := r.Header.Values("Content-Length"); len(values) > 0 {
+		n, err := strconv.ParseUint(values[0], 10, 63)
+		if len(values) != 1 || err != nil || int64(n) != r.ContentLength {
+			c.reset(s.id, http2.ErrCodeProtocol)
+			return
+		}
+	}
+	if s.body.Len() > 0 {
+		r.Body = io.NopCloser(&s.body)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.req = r.WithContext(ctx)
+	if c.running == 0 {
+		c.SetReadDeadline(time.Time{})
+	}
+	c.running++
+	select {
+	case c.idle <- s:
+	default:
+		go c.work(s)
+	}
+}
+
+// work runs handlers until the connection ends. A new goroutine for each would
+// have to grow its stack every time.
+func (c *conn) work(s *stream) {
+	for ; s != nil; s = <-c.idle {
+		c.run(s)
+	}
+}
+
+func (c *conn) run(s *stream) {
+	w := &response{c: c, stream: s, header: make(http.Header)}
+	defer w.finish()
+	c.handler.ServeHTTP(w, s.req)
+}

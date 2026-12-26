@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/gin-gonic/gin"
 
+	"pkg.jsn.cam/abacus/h2c"
 	"pkg.jsn.cam/abacus/utils"
 )
 
@@ -104,25 +106,20 @@ func main() {
 	utils.InitPrometheus(stopping, getEnv("METRICS_ADDR", ":9091"), Client)
 	startPprofServer(stopping)
 
-	// Fly's proxy sends requests over a few long-lived HTTP/2 connections (h2c,
-	// see h2_backend in fly.toml). Its health checks use HTTP/1.1.
-	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{
-		Addr:      ":" + getEnv("PORT", "8080"),
-		Handler:   CreateRouter(),
-		Protocols: &protocols,
-		// An open event stream counts too, so leave plenty of room.
-		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
+	// Fly's proxy sends requests over a few long-lived HTTP/2 connections (see
+	// h2_backend in fly.toml). Its health checks use HTTP/1.1.
+	ln, err := net.Listen("tcp", ":"+getEnv("PORT", "8080"))
+	if err != nil {
+		log.Fatal(err)
 	}
+	srv := &h2c.Server{Server: &http.Server{Handler: CreateRouter()}}
 	// Shutdown waits for requests in progress, and streams never finish on
 	// their own.
 	srv.RegisterOnShutdown(utils.ValueEventServer.CloseAll)
 
 	go func() {
-		log.Println("Listening on " + srv.Addr)
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Println("Listening on " + ln.Addr().String())
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %s\n", err)
 		}
 	}()
