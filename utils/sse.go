@@ -3,15 +3,12 @@ package utils
 import (
 	"log"
 	"sync"
-	"time"
 )
 
 type ValueEvent struct {
-	Message       chan KeyValue
-	NewClients    chan KeyClientPair
-	ClosedClients chan KeyClientPair
-	TotalClients  map[string]map[chan int]bool
-	Mu            sync.RWMutex
+	Message      chan KeyValue
+	TotalClients map[string]map[chan int]bool
+	Mu           sync.RWMutex
 }
 
 type KeyValue struct {
@@ -19,91 +16,63 @@ type KeyValue struct {
 	Value int
 }
 
-type KeyClientPair struct {
-	Key    string
-	Client chan int
-}
-
 func NewValueEventServer() *ValueEvent {
 	event := &ValueEvent{
-		// Use buffered channels to prevent blocking
-		Message:       make(chan KeyValue, 20000),
-		NewClients:    make(chan KeyClientPair, 5000),
-		ClosedClients: make(chan KeyClientPair, 5000),
-		TotalClients:  make(map[string]map[chan int]bool),
+		// Buffered, so requests don't wait for the fan-out.
+		Message:      make(chan KeyValue, 20000),
+		TotalClients: make(map[string]map[chan int]bool),
 	}
 	go event.listen()
 	return event
 }
 
+// Subscribe registers a client for updates to key. Pass the channel to
+// Unsubscribe when done. It is closed if the counter is deleted or the client
+// falls too far behind.
+func (v *ValueEvent) Subscribe(key string) chan int {
+	client := make(chan int, 100)
+	v.Mu.Lock()
+	defer v.Mu.Unlock()
+	if v.TotalClients[key] == nil {
+		v.TotalClients[key] = make(map[chan int]bool)
+	}
+	v.TotalClients[key][client] = true
+	return client
+}
+
+// Unsubscribe removes a client and closes its channel. It does nothing if the
+// client is already gone.
+func (v *ValueEvent) Unsubscribe(key string, client chan int) {
+	v.Mu.Lock()
+	defer v.Mu.Unlock()
+	if !v.TotalClients[key][client] {
+		return
+	}
+	delete(v.TotalClients[key], client)
+	close(client)
+	if len(v.TotalClients[key]) == 0 {
+		delete(v.TotalClients, key)
+	}
+}
+
 func (v *ValueEvent) listen() {
-	for {
-		select {
-		case newClient := <-v.NewClients:
-			v.Mu.Lock()
-			if _, exists := v.TotalClients[newClient.Key]; !exists {
-				v.TotalClients[newClient.Key] = make(map[chan int]bool)
+	for keyValue := range v.Message {
+		// Hold the lock while sending. CloseStream closes these channels under
+		// the write lock, and sending on a closed channel panics. The sends
+		// never block, so the lock is held only briefly.
+		v.Mu.RLock()
+		var slow []chan int
+		for client := range v.TotalClients[keyValue.Key] {
+			select {
+			case client <- keyValue.Value:
+			default:
+				SSEClientDrops.Add(1)
+				slow = append(slow, client)
 			}
-			v.TotalClients[newClient.Key][newClient.Client] = true
-			v.Mu.Unlock()
-			log.Printf("Client added for key %s. Total clients: %d", newClient.Key, len(v.TotalClients[newClient.Key]))
-
-		case closedClient := <-v.ClosedClients:
-			v.Mu.Lock()
-			if clients, exists := v.TotalClients[closedClient.Key]; exists {
-				if _, ok := clients[closedClient.Client]; ok {
-					delete(clients, closedClient.Client)
-
-					// Close channel safely
-					close(closedClient.Client)
-
-					log.Printf("Removed client for key %s", closedClient.Key)
-
-					// Clean up key map if no more clients
-					if len(clients) == 0 {
-						delete(v.TotalClients, closedClient.Key)
-						log.Printf("No more clients for key %s, removed key entry", closedClient.Key)
-					}
-				}
-			}
-			v.Mu.Unlock()
-
-		case keyValue := <-v.Message:
-			// Hold the lock while sending. CloseStream closes these channels under
-			// the write lock, and sending on a closed channel panics. The sends
-			// never block, so the lock is held only briefly.
-			v.Mu.RLock()
-			var failedClients []chan int
-			for clientChan := range v.TotalClients[keyValue.Key] {
-				select {
-				case clientChan <- keyValue.Value:
-					// Message sent successfully
-				default:
-					// Channel full, client is slow - mark for removal
-					SSEClientDrops.Add(1)
-					failedClients = append(failedClients, clientChan)
-				}
-			}
-			v.Mu.RUnlock()
-
-			// Schedule removal of failed clients
-			for _, failedClient := range failedClients {
-				select {
-				case v.ClosedClients <- KeyClientPair{Key: keyValue.Key, Client: failedClient}:
-					// Client scheduled for removal
-				default:
-					// If ClosedClients channel is full, try again later
-					go func(key string, client chan int) {
-						time.Sleep(200 * time.Millisecond)
-						select {
-						case v.ClosedClients <- KeyClientPair{Key: key, Client: client}:
-							// Success on retry
-						default:
-							log.Printf("Failed to remove client for key %s even after retry", key)
-						}
-					}(keyValue.Key, failedClient)
-				}
-			}
+		}
+		v.Mu.RUnlock()
+		for _, client := range slow {
+			v.Unsubscribe(keyValue.Key, client)
 		}
 	}
 }
