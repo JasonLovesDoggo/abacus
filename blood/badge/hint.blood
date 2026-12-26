@@ -1,0 +1,363 @@
+// Copyright 2012 The Freetype-Go Authors. See FTL.txt.
+// The interpreter runs directly on spans of the TTF. Even FDEF and CALL
+// store offsets, so no instruction stream needs to be copied.
+namespace badge
+
+@derive(Copy)
+priv struct Frame {
+    caller: Span
+    pc: u64
+    remaining: i32
+}
+
+priv fn push_data(d: [u8], pc: u64, end: u64) -> Span fails { NotFound } {
+    let op = d[pc]
+    let at = pc + 1
+    let size: u64 = 0
+    if op == 0x40 || op == 0x41 {
+        if at >= end { fail NotFound {} }
+        size = d[at].to_u64() * (if op == 0x41 { 2 } else { 1 })
+        at += 1
+    } else if op >= 0xb0 && op <= 0xbf {
+        size = ((op & 7).to_u64() + 1) * (if op >= 0xb8 { 2 } else { 1 })
+    }
+    if at + size > end { fail NotFound {} }
+    Span { at, end: at + size }
+}
+
+priv fn skip(d: [u8], from: u64, end: u64, op: u8) -> u64 fails { NotFound } {
+    let depth: u64 = 0
+    let pc = from
+    while pc < end {
+        let b = d[pc]
+        if op == 0x2c {
+            if b == 0x2d { return pc + 1 }
+            if b == 0x2c { fail NotFound {} }
+        } else if b == 0x58 { depth += 1 }
+        else if b == 0x59 {
+            if depth == 0 { return pc + 1 }
+            depth -= 1
+        } else if op == 0x58 && b == 0x1b && depth == 0 { return pc + 1 }
+        pc = push_data(d, pc, end)?.end
+    }
+    fail NotFound {}
+}
+
+priv fn truth(v: bool) -> i32 { if v { 1 } else { 0 } }
+
+@overflow(wrap)
+priv fn binary_op(op: u8, a: i32, b: i32) -> i32 fails { NotFound } {
+    match op {
+        0x50 => truth(a < b)
+        0x51 => truth(a <= b)
+        0x52 => truth(a > b)
+        0x53 => truth(a >= b)
+        0x54 => truth(a == b)
+        0x55 => truth(a != b)
+        0x5a => truth(a != 0 && b != 0)
+        0x5b => truth(a != 0 || b != 0)
+        0x60 => a + b
+        0x61 => a - b
+        0x62 => {
+            if b == 0 { fail NotFound {} }
+            ((a.to_i64() << 6) / b.to_i64()).to_i32()
+        }
+        0x63 => ((a.to_i64() * b.to_i64() + 32) >> 6).to_i32()
+        0x8b => std.num.max(a, b)
+        _ => std.num.min(a, b)
+    }
+}
+
+priv fn run(mut h: Hinter, data: [u8], code: Span) fails { NotFound } {
+    h.gs = h.initial
+    h.stack.clear()
+    let calls: Vec<Frame> = []
+    let program = code
+    let pc = code.at
+    let steps: u64 = 0
+    if code.end > data.len() || code.end - code.at > 50000 { fail NotFound {} }
+    while pc >= program.at && pc < program.end {
+        steps += 1
+        if steps >= 100000 || h.stack.len() > 65536 { fail NotFound {} }
+        let op = data[pc]
+        let pos = pc
+        pc += 1
+        if op >= 0xc0 {
+            relative(mut h, op)?
+            continue
+        }
+        if op >= 0xb0 || op == 0x40 || op == 0x41 {
+            let bytes = push_data(data, pos, program.end)?
+            pc = bytes.at
+            if op >= 0xb8 || op == 0x41 {
+                while pc < bytes.end {
+                    h.stack.push(signed(data, pc))
+                    pc += 2
+                }
+            } else {
+                while pc < bytes.end {
+                    h.stack.push(data[pc].to_i32())
+                    pc += 1
+                }
+            }
+            continue
+        }
+        match op {
+            0x1b | 0x58 => {
+                if op == 0x1b || h.stack.pop()? == 0 { pc = skip(data, pc, program.end, op)? }
+            }
+            0x1c | 0x78 | 0x79 => {
+                let take = op == 0x1c || (h.stack.pop()? != 0) == (op == 0x78)
+                let by = h.stack.pop()?
+                if take { pc = (pos.to_i64() + by.to_i64()).to_u64() }
+            }
+            0x2a | 0x2b => {
+                let id = h.stack.pop()?
+                let next = h.functions.get(id)?
+                let count = if op == 0x2a { h.stack.pop()? } else { 1 }
+                if calls.len() >= 32 { fail NotFound {} }
+                if count != 0 {
+                    calls.push(Frame { caller: program, pc, remaining: count })
+                    program = next
+                    pc = next.at
+                }
+            }
+            0x2c => {
+                let start = pc
+                pc = skip(data, pc, program.end, op)?
+                let id = h.stack.pop()?
+                h.functions.insert(id, Span { at: start, end: pc })
+            }
+            0x2d => {
+                let frame = calls.pop()?
+                frame.remaining = frame.remaining.wrapping_sub(1)
+                if frame.remaining != 0 {
+                    pc = program.at
+                    calls.push(frame)
+                } else {
+                    program = frame.caller
+                    pc = frame.pc
+                }
+            }
+            0x59 => {}
+            _ => execute(mut h, op)?
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn execute(mut h: Hinter, op: u8) fails { NotFound } {
+    let g = h.gs
+    match op {
+        0 | 1 | 2 | 3 | 4 | 5 => {
+            let v = if op & 1 == 0 { Direction { x: 0, y: 16384 } } else { Direction {} }
+            if op < 4 {
+                h.gs.pv = v
+                h.gs.dv = v
+            }
+            if op < 2 || op >= 4 { h.gs.fv = v }
+        }
+        6 | 7 | 8 | 9 | 10 | 11 => {
+            let b = h.stack.pop()?
+            let a = h.stack.pop()?
+            let v = if op >= 10 { direction(a, b, false) }
+            else { line(node(h, g.zp0, a)?.cur, node(h, g.zp0, b)?.cur, op & 1 != 0) }
+            if op < 8 || op == 10 {
+                h.gs.pv = v
+                h.gs.dv = v
+            } else { h.gs.fv = v }
+        }
+        0x0c | 0x0d => {
+            let v = if op == 12 { g.pv } else { g.fv }
+            h.stack.push(v.x)
+            h.stack.push(v.y)
+        }
+        0x0e => h.gs.fv = g.pv
+        0x0f => intersect(mut h)?
+        0x10 => h.gs.rp0 = h.stack.pop()?
+        0x11 => h.gs.rp1 = h.stack.pop()?
+        0x12 => h.gs.rp2 = h.stack.pop()?
+        0x13 => h.gs.zp0 = h.stack.pop()?
+        0x14 => h.gs.zp1 = h.stack.pop()?
+        0x15 => h.gs.zp2 = h.stack.pop()?
+        0x16 => {
+            let z = h.stack.pop()?
+            h.gs.zp0 = z
+            h.gs.zp1 = z
+            h.gs.zp2 = z
+        }
+        0x17 => h.gs.loops = h.stack.pop()?
+        0x18 => rounding(mut h.gs, 64, 0, 32)
+        0x19 => rounding(mut h.gs, 64, 32, 32)
+        0x1a => h.gs.minimum = h.stack.pop()?
+        0x1d => h.gs.cut_in = h.stack.pop()?
+        0x1e => h.gs.width_cut_in = h.stack.pop()?
+        0x1f => h.gs.single = scaled(h.em, h.scale, h.stack.pop()?)
+        0x20 => {
+            let x = h.stack.pop()?
+            h.stack.push(x)
+            h.stack.push(x)
+        }
+        0x21 | 0x7e | 0x7f | 0x85 | 0x8d => { let _ = h.stack.pop()? }
+        0x22 => h.stack.clear()
+        0x23 => {
+            let n = h.stack.len()
+            if n < 2 { fail NotFound {} }
+            h.stack.swap(n - 1, n - 2)
+        }
+        0x24 => {
+            let n = h.stack.len()
+            h.stack.push(n.to_i32())
+        }
+        0x25 | 0x26 => {
+            let i = h.stack.pop()?.to_u64()
+            if i == 0 || i > h.stack.len() { fail NotFound {} }
+            let from = h.stack.len() - i
+            let x = if op == 0x25 { h.stack[from] } else { h.stack.remove(from)? }
+            h.stack.push(x)
+        }
+        0x27 => {
+            let j = h.stack.pop()?
+            let i = h.stack.pop()?
+            let d = between(node(h, g.zp0, j)?.cur, node(h, g.zp1, i)?.cur, g.pv) / 2
+            shift(mut h, g.zp1, i, d, true)?
+            shift(mut h, g.zp0, j, -d, true)?
+        }
+        0x29 => {
+            let i = h.stack.pop()?
+            let p = node(h, g.zp0, i)?
+            p.cur.flags &= ~192
+            put(mut h, g.zp0, i, p)?
+        }
+        0x2e | 0x2f | 0x3e | 0x3f => absolute(mut h, op)?
+        0x30 | 0x31 => iup(mut h, op == 0x30)?
+        0x32 | 0x33 | 0x34 | 0x35 | 0x36 | 0x37 | 0x38 | 0x39 | 0x3c | 0x80 => move_points(mut h, op)?
+        0x3a | 0x3b => {
+            let distance = h.stack.pop()?
+            let i = h.stack.pop()?
+            let d = between(node(h, g.zp1, i)?.cur, node(h, g.zp0, g.rp0)?.cur, g.pv)
+            if op == 0x3b { h.gs.rp0 = i }
+            h.gs.rp1 = h.gs.rp0
+            h.gs.rp2 = i
+            shift(mut h, g.zp1, i, distance - d, true)?
+        }
+        0x3d => rounding(mut h.gs, 32, 0, 16)
+        _ => arithmetic(mut h, op)?
+    }
+}
+
+@overflow(wrap)
+priv fn arithmetic(mut h: Hinter, op: u8) fails { NotFound } {
+    let g = h.gs
+    match op {
+        0x42 | 0x44 | 0x70 => {
+            let v = h.stack.pop()?
+            let i = h.stack.pop()?.to_u64()
+            if op == 0x42 { h.store.set(i, v)? }
+            else if i < h.cvt.len() {
+                h.cvt.items.set(i, if op == 0x44 { v } else { scaled(h.em, h.scale, v) })
+            }
+        }
+        0x43 | 0x45 => {
+            let i = h.stack.pop()?.to_u64()
+            h.stack.push(if op == 0x43 { h.store.get(i)? } else { h.cvt.get(i) ?? 0 })
+        }
+        0x46 | 0x47 => {
+            let id = h.stack.pop()?
+            let p = node(h, g.zp2, id)?
+            h.stack.push(if op == 0x46 { between(p.cur, Point {}, g.pv) } else { between(p.old, Point {}, g.dv) })
+        }
+        0x48 => {
+            let value = h.stack.pop()?
+            let i = h.stack.pop()?
+            let p = node(h, g.zp2, i)?
+            let d = value - between(p.cur, Point {}, g.pv)
+            shift(mut h, g.zp2, i, d, true)?
+            if g.zp2 == 0 {
+                let q = node(h, 0, i)?
+                q.old.x = q.cur.x
+                q.old.y = q.cur.y
+                put(mut h, 0, i, q)?
+            }
+        }
+        0x49 | 0x4a => {
+            let j = h.stack.pop()?
+            let i = h.stack.pop()?
+            let p = node(h, g.zp0, i)?
+            let q = node(h, g.zp1, j)?
+            let d = if op == 0x49 { between(p.cur, q.cur, g.pv) }
+            else if g.zp0 == 0 || g.zp1 == 0 { between(p.old, q.old, g.dv) }
+            else { between(p.units, q.units, g.dv) * h.scale / h.em }
+            h.stack.push(d)
+        }
+        0x4b | 0x4c => h.stack.push(h.scale >> 6)
+        0x4d | 0x4e => h.gs.flip = op == 0x4d
+        0x4f | 0x6c | 0x6d | 0x6e | 0x6f => {}
+        0x50 | 0x51 | 0x52 | 0x53 | 0x54 | 0x55 | 0x5a | 0x5b | 0x60 | 0x61 | 0x62 | 0x63 | 0x8b | 0x8c => {
+            let b = h.stack.pop()?
+            let a = h.stack.pop()?
+            h.stack.push(binary_op(op, a, b)?)
+        }
+        0x56 | 0x57 | 0x5c | 0x64 | 0x65 | 0x66 | 0x67 | 0x68 | 0x69 | 0x6a | 0x6b | 0x88 => {
+            let x = h.stack.pop()?
+            let v = match op {
+                0x56 | 0x57 => ((snap(g, x) >> 6) & 1) ^ (op & 1).to_i32()
+                0x5c => truth(x == 0)
+                0x64 => magnitude(x)
+                0x65 => -x
+                0x66 => x & ~63
+                0x67 => (x + 63) & ~63
+                0x88 => truth(x & 1 != 0) * 35 + truth(x & 32 != 0) * 4096
+                _ => snap(g, x)
+            }
+            h.stack.push(v)
+        }
+        0x5d | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 => delta(mut h, op)?
+        0x5e => h.gs.delta_base = h.stack.pop()?
+        0x5f => h.gs.delta_shift = h.stack.pop()?
+        0x76 | 0x77 => {
+            let v = h.stack.pop()?
+            let period: i32 = match (v >> 6) & 3 { 0 => 32, 2 => 128, _ => 64 }
+            h.gs.super45 = op == 0x77
+            if h.gs.super45 { period = period * 46341 / 65536 }
+            h.gs.period = period
+            h.gs.phase = period * ((v >> 4) & 3) / 4
+            let t = v & 15
+            h.gs.threshold = if t == 0 { period - 1 } else { period * (t - 4) / 8 }
+        }
+        0x7a => rounding(mut h.gs, 0, 0, 0)
+        0x7c => rounding(mut h.gs, 64, 0, 63)
+        0x7d => rounding(mut h.gs, 64, 0, 0)
+        0x81 | 0x82 => {
+            let j = h.stack.pop()?
+            let i = h.stack.pop()?
+            if i < 0 || j < 0 || j.to_u64() >= h.points.len() { fail NotFound {} }
+            for k in i.to_u64()..=j.to_u64() {
+                let p = node(h, 1, k.to_i32())?
+                p.cur.flags = if op == 0x81 { p.cur.flags | 1 } else { p.cur.flags & ~1 }
+                put(mut h, 1, k.to_i32(), p)?
+            }
+        }
+        0x86 | 0x87 => {
+            let j = h.stack.pop()?
+            let i = h.stack.pop()?
+            let p = node(h, g.zp1, i)?
+            let q = node(h, g.zp2, j)?
+            h.gs.dv = line(p.old, q.old, op == 0x87)
+            h.gs.pv = line(p.cur, q.cur, op == 0x87)
+        }
+        0x8a => {
+            let c = h.stack.pop()?
+            let b = h.stack.pop()?
+            let a = h.stack.pop()?
+            h.stack.push(b)
+            h.stack.push(c)
+            h.stack.push(a)
+        }
+        0x8e => {
+            let _ = h.stack.pop()?
+            let _ = h.stack.pop()?
+        }
+        _ => fail NotFound {}
+    }
+}

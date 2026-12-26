@@ -16,25 +16,150 @@ pub struct Error {
 }
 
 pub struct Badges {
-    priv fonts: Vec<Vec<u8>>
+    priv fonts: Vec<Font>
+    priv widths: Vec<Width> = Vec.filled(16384, Width {})
 }
 
 /// Supply the ten TTF files in ASCII filename order, starting with Arial.ttf.
 pub fn Badges.new(move fonts: Vec<Vec<u8>>) -> Badges fails { Error } {
     if fonts.len() != 10 { fail Error { text: "expected ten fonts" } }
-    Badges { fonts: move fonts }
+    let parsed: Vec<Font> = []
+    for i in 0..10 {
+        let data = fonts.replace(i, []) ?? []
+        parsed.push(parse_font(move data)?)
+    }
+    Badges { fonts: move parsed }
 }
 
 /// Reuse an output buffer. It is cleared before rendering.
 pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: std.bytes.Bytes) fails { Error } {
     out.clear()
-    if b.fonts.is_empty() { fail Error { text: "missing fonts" } }
-    out.push_str(params.text ?? "counter")
-    out.push_i64(count)
+    let bg = color(params.bgcolor ?? "007ec6")?
+    let fg = color(params.textcolor ?? "fff")?
+    let face = face_id(std.text.lower(params.font ?? "verdana"))
+    let style = std.text.lower(params.style ?? "flat")
+    let size = font_size(params.fontsize ?? "11")
+    let right = ""
+    std.text.push_i64(mut right, count)
+    let simple = style.ends_with("-simple")
+    let left: [u8] = if simple { "" } else { label(params) }
+    let f = b.fonts[face]
+    let scale = (0.5 + size * 72.0 * 64.0 / 72.0).to_i32()
+    let ascent = (scale.to_f64() * f.ascent.to_f64() / f.em.to_f64()).ceil() / 64.0
+    let descent = (scale.to_f64() * f.descent.to_f64() / f.em.to_f64()).ceil() / 64.0
+    let text_height = ascent + descent
+    let pad = size * 0.45
+    let height = text_height * 1.2 + pad * 2.0
+    let y = pad + ascent + (height - pad * 2.0 - text_height) / 2.0
+    let lw = measure(f, face, scale, left, mut b.widths) + size * 1.5
+    let rw = measure(f, face, scale, right, mut b.widths) + size * 1.5
+    svg(mut out, style, simple, family(face), size, bg, fg, left, right, lw, rw, height, y)
 }
 
 pub fn Badges.render(mut b: Badges, params: Params, count: i64) -> std.bytes.Bytes fails { Error } {
     let out = std.bytes.Bytes.with_capacity(1600)
     b.render_into(params, count, mut out)?
     out
+}
+
+priv fn label(p: Params) -> [u8] from { p } {
+    if p.raw_text is .Some(data) { return data.view_of() }
+    if p.text is .Some(text) { return text }
+    "counter"
+}
+
+priv fn face_id(name: str) -> u64 {
+    match name {
+        "arial" => 0
+        "arial-bold" => 1
+        "arial-bold-italic" => 2
+        "arial-italic" => 3
+        "courier-new" => 4
+        "jetbrains-mono" => 5
+        "verdana-bold" => 7
+        "verdana-bold-italic" => 8
+        _ => 6
+    }
+}
+
+priv fn family(id: u64) -> view str {
+    match id {
+        0 => "Arial,Helvetica,sans-serif"
+        1 => "Arial Bold,Helvetica,sans-serif"
+        2 => "Arial Bold Italic,Helvetica,sans-serif"
+        3 => "Arial Italic,Helvetica,sans-serif"
+        4 => "Courier New,Courier,monospace"
+        // The Go family table spells the filename JetbrainsMono.ttf.
+        5 => "JetBrainsMono,DejaVu Sans,Verdana,Geneva,sans-serif"
+        7 => "Verdana Bold,DejaVu Sans,sans-serif"
+        8 => "Verdana Bold Italic,DejaVu Sans,sans-serif"
+        _ => "Verdana,DejaVu Sans,sans-serif"
+    }
+}
+
+priv fn color(raw: str) -> str fails { Error } {
+    if raw.is_empty() {
+        fail Error { text: "color cannot be empty (hint: If you are prefixing with a # symbol, remove it and try again)" }
+    }
+    let start = raw.len()
+    let end = raw.len()
+    let at: u64 = 0
+    while at < raw.len() {
+        let d = std.text.decode_char(raw, at)
+        if !std.text.is_whitespace(d.c) {
+            if start == raw.len() { start = at }
+            end = at + d.len
+        }
+        at += d.len
+    }
+    if start < end && raw.byte(start) == '#' { start += 1 }
+    let digits = raw[start..end]
+    let valid = digits.len() == 3 || digits.len() == 6
+    if valid {
+        for i in 0..digits.len() {
+            if !std.text.is_ascii_hexdigit(digits.byte(i)) { valid = false }
+        }
+    }
+    if !valid { fail Error { text: "'$digits' is not a valid hex color (should be like 'fff' or 'ff5500')" } }
+    "#$digits"
+}
+
+priv fn font_size(s: str) -> f64 {
+    let x = std.num.parse_f64(s) ?? 11.0
+    if x > 3.0 && x <= 512.0 { x } else { 11.0 }
+}
+
+@derive(Copy)
+priv struct Width {
+    key: u64 = 0
+    advance: i32 = 0
+}
+
+// A fixed table avoids hashing unbounded client strings. Non-ASCII characters
+// share a slot when they resolve to the same glyph (especially .notdef).
+priv fn measure(f: Font, face: u64, scale: i32, text: [u8], mut cache: Vec<Width>) -> f64 {
+    let prefix = (face << 33) | (scale.to_u64() << 17)
+    let total: i32 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let first = at == 0
+        let c = text[at].to_u64()
+        if c < 128 { at += 1 }
+        else {
+            let d = std.bytes.decode_utf8_at(text, at) ?? std.text.Decoded { c: std.text.Char(65533), len: 1 }
+            c = 128 + glyph_index(f, d.c.to_u64())
+            at += d.len
+        }
+        let key = prefix | (c << 1) | (if first { 1 } else { 0 })
+        let slot = key.wrapping_mul(11400714819323198485) >> 50
+        let w = cache[slot]
+        if w.key != key {
+            let index = if c < 128 { glyph_index(f, c) } else { c - 128 }
+            let advance = hinted(f, scale, index, first) ?? (hinted(f, scale, glyph_index(f, 63), false) ?? 0)
+            w = Width { key, advance }
+            cache.items.set(slot, w)
+        }
+        total = total.wrapping_add(w.advance)
+    }
+    total.to_f64() / 64.0
 }
