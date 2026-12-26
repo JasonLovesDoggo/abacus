@@ -2,3 +2,4 @@
 abacus
 *.profraw
 __pycache__/
+/http/generated/

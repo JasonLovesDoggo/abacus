@@ -4,7 +4,7 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "badge" }
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http" }
         Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
     ]
 }

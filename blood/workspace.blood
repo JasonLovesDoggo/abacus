@@ -1,9 +1,8 @@
 Workspace {
     toolchain: "0.0.23"
-    members: ["badge", "server"]
+    members: ["badge", "http", "server"]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["redis", "tls"], caps: [.Fs] }
+        Grant { via: ["redis", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

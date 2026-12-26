@@ -48,7 +48,7 @@ test "HTTP head and RESP decoder tolerate arbitrary fragments" (seed: u64) {
         for _ in 0..rng.below(100) { b.push_byte(rng.below(256).to_u8()) }
         b.push_str(" HTTP/1.1\r\nHost: test\r\n\r\n")
         let scan: u64 = 0
-        let _ = next_head(b, mut scan, http.ConnLimits {})
+        let _ = http.next_head(b, mut scan, http.ConnLimits {})
         let d = redis.Decoder.with_limits(redis.Limits { max_depth: 4, max_aggregate_len: 32, max_bulk_len: 4096 })
         let i: u64 = 0
         let _ = try d.decode_value(b.view_range(19, b.len()), mut i)

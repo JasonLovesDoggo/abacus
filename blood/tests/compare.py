@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Sends the same requests to two Abacus servers and reports every difference.
 
-    compare.py http://127.0.0.1:28080 http://127.0.0.1:28081 [max] [--h2] [--valid-targets]
+    compare.py http://127.0.0.1:28080 http://127.0.0.1:28081 [max] [--h2]
 
 Point the servers at different, empty Redis databases with rate limiting off.
 The first is the reference. Never point this at production.
 
-Left out, because the servers differ on purpose or it does not matter: raw
-<, > or " in a URL and, with --valid-targets, malformed %XX (rejected by Blood HTTP/2), and font
-sizes that are NaN, hexadecimal or over 512 (treated as invalid).
+The corpus excludes raw <, > or " in URLs and font sizes that are NaN,
+hexadecimal or over 512. Malformed query escapes are tested on both protocols.
 """
 import http.client, itertools, json, re, sys, threading, time
 import ipaddress
@@ -124,8 +123,6 @@ def in_order():
     time.sleep(0.4)
     for q in ("", "?callback=cb", "?callback=", "?callback=a.b%5B%22x%22%5D%3C%2Fscript%3E%26'%5C", "?callback=%C3%A9%0A",
               "?callback=a+b", "?callback=%zz&callback=ok", "?callback=a;b", "?x=1&callback=q"):
-        if "--valid-targets" in sys.argv and "%zz" in q:
-            continue
         t(get, f"/get/{ns}/one{q}")
         t(get, f"/hit/{ns}/one{q}")
     t(get, f"/info/{ns}/one")

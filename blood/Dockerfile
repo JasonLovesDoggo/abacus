@@ -7,7 +7,8 @@ WORKDIR /src/blood
 COPY blood/workspace.blood blood/package.lock ./
 COPY blood/badge/package.blood badge/
 COPY blood/server/package.blood server/
-RUN blood pkg fetch
+COPY blood/http/package.blood blood/http/prepare.sh blood/http/target.patch http/
+RUN ./http/prepare.sh
 COPY blood/badge/ badge/
 COPY blood/server/ server/
 RUN blood build abacus.main -o /abacus
@@ -17,6 +18,7 @@ COPY --from=build /lib/x86_64-linux-gnu/libc.so.6 /lib/x86_64-linux-gnu/libc.so.
 COPY --from=build /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
 COPY --from=build /abacus /abacus
 COPY assets/ /assets/
+COPY blood/http/LICENSE /licenses/blood-http
 USER 65532:65532
 EXPOSE 8080 9091
 ENTRYPOINT ["/abacus"]

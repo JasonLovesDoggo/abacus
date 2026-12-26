@@ -129,6 +129,33 @@ def streams(s, db):
     assert s.metric("abacus_sse_keys_tracked") == 0
 
 
+def malformed_targets(s, db):
+    # Compare the exact SVG with the default label at each expected count.
+    # A tiny H2 window forces DATA to resume on WINDOW_UPDATE. Repeating
+    # targets on the same connection exercises indexed HPACK entries.
+    with contextlib.closing(H2(s, window=64)) as conn:
+        def h2_get(path):
+            stream = conn.get(path)
+            conn.until(lambda: stream in conn.done)
+            return conn.status[stream], bytes(conn.data[stream])
+
+        n = 0
+        for get in (lambda path: s.request(path)[:2], h2_get, h2_get):
+            for query in ("text=100%", "x=50%off", "a=%"):
+                n += 1
+                db.conn.set(f"K:expected:badge{n}", n)
+                expected = s.request(f"/get/expected/badge{n}/shield")[:2]
+                assert expected[0] == 200 and b"<svg" in expected[1]
+                assert get("/hit/probe/key/shield?" + query) == expected
+                assert int(db.conn.get("K:probe:key")) == n
+            for bad in ("%", "%2", "%zz"):
+                assert get("/hit/probe/key" + bad + "?a=%")[0] == 400
+            assert get(f"/get/expected/badge{n}?callback=%zz&callback=ok") == (
+                200, b'ok({"value":%d});' % n)
+            assert int(db.conn.get("K:probe:key")) == n
+            assert db.conn.keys("K:probe:*") == [b"K:probe:key"]
+
+
 def basic(s, db):
     code, body, _ = s.request("/hit/malformed/label/shield?text=A%FFB")
     assert code == 200 and b"A\xffB" in body and b"\xef\xbf\xbd" not in body
@@ -277,6 +304,7 @@ if __name__ == "__main__":
             print("routes, bytes, cache, expiry, integer limits and shutdown passed", flush=True)
             limited(db)
             with Server(db) as s:
+                malformed_targets(s, db)
                 streams(s, db)
             print("limiter, slow reader, 3000 streams and concurrent delete passed", flush=True)
             outage(db)

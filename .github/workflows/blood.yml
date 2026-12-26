@@ -25,7 +25,7 @@ jobs:
         run: |
           ./install.sh "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
+      - run: ./http/prepare.sh
       - run: blood check
       - run: blood lint
       - run: blood test
