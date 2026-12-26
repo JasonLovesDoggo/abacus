@@ -40,19 +40,28 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 		return nil
 	}
 	badTrailers := trailers && (!f.StreamEnded() || len(f.PseudoFields()) != 0)
-	if f.Truncated || f.Priority.StreamDep == id || badTrailers {
+	if f.Priority.StreamDep == id || badTrailers {
 		c.reset(id, http2.ErrCodeProtocol)
 		return nil
 	}
-	h := make(http.Header)
 	size := 0
+	for _, field := range f.Fields {
+		size += int(field.Size())
+	}
+	if f.Truncated || size > maxHeaders {
+		if !trailers {
+			s = &stream{id: id, req: &http.Request{}}
+		}
+		c.refuse(s, http.StatusRequestHeaderFieldsTooLarge, f.StreamEnded())
+		return nil
+	}
+	h := make(http.Header)
 	for _, field := range f.RegularFields() {
 		if hopHeader(field.Name) || (field.Name == "te" && !strings.EqualFold(field.Value, "trailers")) {
 			c.reset(id, http2.ErrCodeProtocol)
 			return nil
 		}
 		h.Add(field.Name, field.Value)
-		size += int(field.Size())
 	}
 	if trailers {
 		s.req.Trailer = h
@@ -83,10 +92,6 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 		Proto: "HTTP/2.0", ProtoMajor: 2, RemoteAddr: c.RemoteAddr().String(), Body: http.NoBody,
 	}
 	s = &stream{id: id, window: c.initial, req: req}
-	if size+len(path) > maxHeaders {
-		c.refuse(s, http.StatusRequestHeaderFieldsTooLarge, f.StreamEnded())
-		return nil
-	}
 	c.streams[id] = s
 	if f.StreamEnded() {
 		c.start(s)

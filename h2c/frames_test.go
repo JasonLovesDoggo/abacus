@@ -43,10 +43,14 @@ func read(t *testing.T, f *http2.Framer) http2.Frame {
 
 func request(t *testing.T, f *http2.Framer, id uint32, end bool, extra ...hpack.HeaderField) {
 	t.Helper()
+	headers(t, f, id, end, append([]hpack.HeaderField{{Name: ":method", Value: "POST"}, {Name: ":scheme", Value: "http"}, {Name: ":path", Value: "/"}, {Name: ":authority", Value: "localhost"}}, extra...)...)
+}
+
+func headers(t *testing.T, f *http2.Framer, id uint32, end bool, fields ...hpack.HeaderField) {
+	t.Helper()
 	var buf bytes.Buffer
 	enc := hpack.NewEncoder(&buf)
-	fields := []hpack.HeaderField{{Name: ":method", Value: "POST"}, {Name: ":scheme", Value: "http"}, {Name: ":path", Value: "/"}, {Name: ":authority", Value: "localhost"}}
-	for _, h := range append(fields, extra...) {
+	for _, h := range fields {
 		require.NoError(t, enc.WriteField(h))
 	}
 	require.NoError(t, f.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: buf.Next(2), EndStream: end}))
@@ -168,6 +172,10 @@ func TestOneRequestHarmsNobodyElse(t *testing.T) {
 		"large header": {"431", func(t *testing.T, f *http2.Framer) {
 			request(t, f, 3, true, hpack.HeaderField{Name: "cookie", Value: strings.Repeat("a", 2*maxHeaders)})
 		}},
+		"large trailers": {"431", func(t *testing.T, f *http2.Framer) {
+			request(t, f, 3, false)
+			headers(t, f, 3, true, hpack.HeaderField{Name: "a", Value: strings.Repeat("a", 2*maxHeaders)})
+		}},
 		"trailers after a refused upload": {"413", func(t *testing.T, f *http2.Framer) {
 			request(t, f, 3, false)
 			for range 4 {
@@ -262,6 +270,19 @@ func TestShutdownDeliversEverything(t *testing.T) {
 			received += len(data.Data())
 		}
 	}
+}
+
+func TestShutdownDespitePings(t *testing.T) {
+	s, addr := listen(t, func(http.ResponseWriter, *http.Request) {})
+	f := raw(t, addr)
+	go func() {
+		for f.WritePing(false, [8]byte{}) == nil {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, s.Shutdown(ctx))
 }
 
 func TestDisconnect(t *testing.T) {

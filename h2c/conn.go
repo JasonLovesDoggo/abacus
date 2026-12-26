@@ -165,7 +165,7 @@ func (c *conn) flush() {
 	if c.draining && len(c.streams) == 0 {
 		// Let the client close first. Closing now could throw away responses
 		// that are still on their way.
-		c.SetReadDeadline(time.Now().Add(time.Second))
+		time.AfterFunc(time.Second, func() { c.Close() })
 	}
 }
 
