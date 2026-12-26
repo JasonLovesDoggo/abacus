@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -40,65 +39,16 @@ func StreamValueView(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 
-	// Initialize client channel with a buffer to prevent blocking
-	clientChan := make(chan int, 100)
+	// Send them now, so the client knows it is connected even if the counter
+	// doesn't exist yet and there is no value to send.
+	c.Writer.Flush()
 
-	// Create a context that's canceled when the client disconnects
+	// Canceled when the client disconnects.
 	ctx := c.Request.Context()
 
-	// Add this client to the event server for this specific key
-	utils.ValueEventServer.NewClients <- utils.KeyClientPair{
-		Key:    dbKey,
-		Client: clientChan,
-	}
-
-	// Track if cleanup has been done
-	var cleanupDone bool
-	var cleanupMutex sync.Mutex
-
-	// Ensure client is always removed when handler exits
-	defer func() {
-		cleanupMutex.Lock()
-		if !cleanupDone {
-			cleanupDone = true
-			cleanupMutex.Unlock()
-
-			// Signal the event server to remove this client
-			select {
-			case utils.ValueEventServer.ClosedClients <- utils.KeyClientPair{Key: dbKey, Client: clientChan}:
-				// Successfully sent cleanup signal
-			case <-time.After(500 * time.Millisecond):
-				// Timed out waiting to send cleanup signal
-				log.Printf("Warning: Timed out sending cleanup signal for %s", dbKey)
-			}
-		} else {
-			cleanupMutex.Unlock()
-		}
-	}()
-
-	// Monitor for client disconnection in a separate goroutine
-	go func() {
-		<-ctx.Done() // Wait for context cancellation (client disconnected)
-
-		cleanupMutex.Lock()
-		if !cleanupDone {
-			cleanupDone = true
-			cleanupMutex.Unlock()
-
-			log.Printf("Client disconnected for key %s, cleaning up", dbKey)
-
-			// Signal the event server to remove this client
-			select {
-			case utils.ValueEventServer.ClosedClients <- utils.KeyClientPair{Key: dbKey, Client: clientChan}:
-				// Successfully sent cleanup signal
-			case <-time.After(500 * time.Millisecond):
-				// Timed out waiting to send cleanup signal
-				log.Printf("Warning: Timed out sending cleanup signal for %s after disconnect", dbKey)
-			}
-		} else {
-			cleanupMutex.Unlock()
-		}
-	}()
+	// Subscribe before reading the current value, so no update is missed.
+	clientChan := utils.ValueEventServer.Subscribe(dbKey)
+	defer utils.ValueEventServer.Unsubscribe(dbKey, clientChan)
 
 	// Send initial value. redis.Nil = key doesn't exist yet (legit, just stream
 	// future updates). Any other error gets logged so it isn't silently lost.
