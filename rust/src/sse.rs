@@ -113,9 +113,13 @@ impl Hub {
 }
 
 impl Subscription {
-    /// Puts the starting value ahead of any update that arrived meanwhile.
+    /// Sends the starting value, unless an update got here first. That one is
+    /// at least as new, and following it with this would step backwards.
     pub fn start_with(&self, value: i64) {
-        self.queue.borrow_mut().frames.push_front(frame(value));
+        let mut queue = self.queue.borrow_mut();
+        if queue.frames.is_empty() {
+            queue.frames.push_back(frame(value));
+        }
     }
 
     pub fn poll_next(&mut self, cx: &mut Context) -> Poll<Option<Bytes>> {
