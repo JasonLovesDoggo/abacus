@@ -89,7 +89,6 @@ func (w *response) finish() {
 	}
 	c.running--
 	if c.running == 0 {
-		c.SetReadDeadline(time.Now().Add(idleTimeout))
 		c.credit.Broadcast()
 	}
 }

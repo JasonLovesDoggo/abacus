@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,6 +175,31 @@ func TestBodyLimit(t *testing.T) {
 			require.Equal(t, size, len(body))
 		}
 	}
+}
+
+// fullListener has no file descriptor left for the first connection.
+type fullListener struct {
+	net.Listener
+	failed bool
+}
+
+func (l *fullListener) Accept() (net.Conn, error) {
+	if !l.failed {
+		l.failed = true
+		return nil, &net.OpError{Op: "accept", Err: syscall.EMFILE}
+	}
+	return l.Listener.Accept()
+}
+
+func TestAcceptAfterTemporaryError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s := &Server{Server: &http.Server{Handler: http.NotFoundHandler()}}
+	go s.Serve(&fullListener{Listener: ln})
+	defer s.Close()
+	res, err := client(t).Get("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	res.Body.Close()
 }
 
 func TestShutdownClosesUnusedConnections(t *testing.T) {

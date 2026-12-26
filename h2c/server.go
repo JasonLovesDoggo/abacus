@@ -4,6 +4,7 @@ package h2c
 import (
 	"bufio"
 	"context"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -45,6 +46,11 @@ func (s *Server) Serve(ln net.Listener) error {
 		defer stop()
 		for {
 			nc, err := ln.Accept()
+			if ne, ok := err.(net.Error); ok && ne.Temporary() { // such as too many open files
+				log.Printf("h2c: accept: %v", err)
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
 			if err != nil {
 				l.err = err
 				return
@@ -75,12 +81,12 @@ func (l *listener) dispatch(ctx context.Context, nc net.Conn, h http.Handler) {
 		nc.Close()
 		return
 	}
+	nc.SetReadDeadline(time.Time{})
 	if string(p) == http2.ClientPreface {
 		r.Discard(len(p))
 		serve(ctx, nc, r, h)
 		return
 	}
-	nc.SetReadDeadline(time.Time{})
 	select {
 	case l.ready <- bufferedConn{nc, r}:
 	case <-ctx.Done():

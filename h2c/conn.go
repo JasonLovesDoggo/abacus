@@ -17,9 +17,9 @@ import (
 
 const (
 	maxStreams   = 1000
+	maxHeaders   = 64 << 10
 	maxBody      = 64 << 10
 	maxQueued    = 256 << 10 // handlers wait while more than this is waiting to be written
-	idleTimeout  = 2 * time.Minute
 	writeTimeout = 10 * time.Second
 	errProtocol  = http2.ConnectionError(http2.ErrCodeProtocol)
 	errFlow      = http2.ConnectionError(http2.ErrCodeFlowControl)
@@ -44,7 +44,7 @@ type conn struct {
 	enc                        *hpack.Encoder
 	block, out, batch          bytes.Buffer
 	writing                    bool
-	controls, uncredited       int
+	uncredited                 int // received since the last write
 	window, initial, frameSize int
 }
 
@@ -67,13 +67,15 @@ func serve(ctx context.Context, nc net.Conn, r *bufio.Reader, h http.Handler) {
 	c.fr.SetReuseFrames()
 	c.fr.SetMaxReadFrameSize(16384)
 	c.fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
-	c.fr.MaxHeaderListSize = 64 << 10
+	c.fr.MaxHeaderListSize = http.DefaultMaxHeaderBytes // more than this closes the connection
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.waitForHandlers()
 	c.fr.WriteSettings(http2.Setting{ID: http2.SettingMaxConcurrentStreams, Val: maxStreams},
-		http2.Setting{ID: http2.SettingMaxHeaderListSize, Val: c.fr.MaxHeaderListSize})
+		http2.Setting{ID: http2.SettingMaxHeaderListSize, Val: maxHeaders},
+		// Far more than maxBody, so no upload has to wait for credit of its own.
+		http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1 << 20})
 	stop := context.AfterFunc(ctx, func() {
 		c.mu.Lock()
 		c.draining = true
@@ -96,6 +98,7 @@ func serve(ctx context.Context, nc net.Conn, r *bufio.Reader, h http.Handler) {
 		switch e := err.(type) {
 		case nil:
 		case http2.StreamError:
+			c.last = max(c.last, e.StreamID)
 			c.reset(e.StreamID, e.Code)
 		case http2.ConnectionError:
 			c.fr.WriteGoAway(c.last, http2.ErrCode(e), nil)
@@ -105,9 +108,6 @@ func serve(ctx context.Context, nc net.Conn, r *bufio.Reader, h http.Handler) {
 			return
 		}
 		c.flush()
-		if c.running == 0 {
-			c.SetReadDeadline(time.Now().Add(idleTimeout))
-		}
 	}
 }
 
@@ -129,7 +129,7 @@ func (c *conn) abort() {
 // flush writes out everything queued. While one goroutine writes, others only
 // add to the queue.
 func (c *conn) flush() {
-	if c.out.Len() > 1<<20 || c.controls > 1000 {
+	if c.out.Len() > 1<<20 {
 		c.abort()
 		return
 	}
@@ -142,9 +142,12 @@ func (c *conn) flush() {
 	c.mu.Unlock()
 	runtime.Gosched()
 	c.mu.Lock()
-	for c.out.Len() > 0 {
+	for c.out.Len() > 0 || c.uncredited > 0 {
+		if c.uncredited > 0 {
+			c.fr.WriteWindowUpdate(0, uint32(c.uncredited))
+			c.uncredited = 0
+		}
 		c.out, c.batch = c.batch, c.out
-		c.controls, c.uncredited = 0, 0
 		if c.batch.Len() > maxQueued {
 			c.credit.Broadcast()
 		}
@@ -160,7 +163,9 @@ func (c *conn) flush() {
 	}
 	c.writing = false
 	if c.draining && len(c.streams) == 0 {
-		c.Close()
+		// Let the client close first. Closing now could throw away responses
+		// that are still on their way.
+		c.SetReadDeadline(time.Now().Add(time.Second))
 	}
 }
 
@@ -175,7 +180,6 @@ func (c *conn) remove(id uint32) {
 func (c *conn) reset(id uint32, code http2.ErrCode) {
 	c.remove(id)
 	c.fr.WriteRSTStream(id, code)
-	c.controls++
 }
 
 func (c *conn) frame(f http2.Frame, first bool) error {
@@ -198,11 +202,9 @@ func (c *conn) frame(f http2.Frame, first bool) error {
 		if err := f.ForeachSetting(c.setting); err != nil {
 			return err
 		}
-		c.controls++
 		c.fr.WriteSettingsAck()
 	case *http2.PingFrame:
 		if !f.IsAck() {
-			c.controls++
 			c.fr.WritePing(true, f.Data)
 		}
 	case *http2.GoAwayFrame:

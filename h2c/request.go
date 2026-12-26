@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/http2"
@@ -23,6 +22,9 @@ func hopHeader(name string) bool {
 
 func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 	id := f.StreamID
+	if id <= c.last && s == nil && len(f.PseudoFields()) == 0 {
+		return nil // trailers of an upload that was already refused
+	}
 	if id%2 == 0 || (id <= c.last && s == nil) {
 		return errProtocol
 	}
@@ -43,12 +45,14 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 		return nil
 	}
 	h := make(http.Header)
+	size := 0
 	for _, field := range f.RegularFields() {
 		if hopHeader(field.Name) || (field.Name == "te" && !strings.EqualFold(field.Value, "trailers")) {
 			c.reset(id, http2.ErrCodeProtocol)
 			return nil
 		}
 		h.Add(field.Name, field.Value)
+		size += int(field.Size())
 	}
 	if trailers {
 		s.req.Trailer = h
@@ -79,6 +83,10 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 		Proto: "HTTP/2.0", ProtoMajor: 2, RemoteAddr: c.RemoteAddr().String(), Body: http.NoBody,
 	}
 	s = &stream{id: id, window: c.initial, req: req}
+	if size+len(path) > maxHeaders {
+		c.refuse(s, http.StatusRequestHeaderFieldsTooLarge, f.StreamEnded())
+		return nil
+	}
 	c.streams[id] = s
 	if f.StreamEnded() {
 		c.start(s)
@@ -89,16 +97,22 @@ func (c *conn) headers(f *http2.MetaHeadersFrame, s *stream) error {
 	return nil
 }
 
+// refuse answers a request without running the handler.
+func (c *conn) refuse(s *stream, status int, ended bool) {
+	w := response{c: c, stream: s, header: make(http.Header), status: status}
+	w.writeHeaders(nil, true)
+	if !ended {
+		c.fr.WriteRSTStream(s.id, http2.ErrCodeNo)
+	}
+	c.remove(s.id)
+}
+
 // returnCredit lets the client send as much again, padding included. Until the
 // next write, all streams together can use at most the initial connection window.
 func (c *conn) returnCredit(f *http2.DataFrame) error {
-	if f.Length > 0 {
-		c.uncredited += int(f.Length)
-		if c.uncredited > 65535 {
-			return errFlow
-		}
-		c.fr.WriteWindowUpdate(0, f.Length)
-		c.controls++
+	c.uncredited += int(f.Length)
+	if c.uncredited > 65535 {
+		return errFlow
 	}
 	return nil
 }
@@ -115,20 +129,12 @@ func (c *conn) data(f *http2.DataFrame, s *stream) error {
 		return nil
 	}
 	if s.body.Len()+len(f.Data()) > maxBody {
-		w := response{c: c, stream: s, header: make(http.Header), status: http.StatusRequestEntityTooLarge}
-		w.writeHeaders(nil, true)
-		if !f.StreamEnded() {
-			c.fr.WriteRSTStream(s.id, http2.ErrCodeNo)
-		}
-		c.remove(s.id)
+		c.refuse(s, http.StatusRequestEntityTooLarge, f.StreamEnded())
 		return nil
 	}
 	s.body.Write(f.Data())
 	if f.StreamEnded() {
 		c.start(s)
-	} else if f.Length > 0 {
-		c.fr.WriteWindowUpdate(s.id, f.Length)
-		c.controls++
 	}
 	return nil
 }
@@ -151,9 +157,6 @@ func (c *conn) start(s *stream) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.req = r.WithContext(ctx)
-	if c.running == 0 {
-		c.SetReadDeadline(time.Time{})
-	}
 	c.running++
 	select {
 	case c.idle <- s:
