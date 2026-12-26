@@ -1,0 +1,6 @@
+namespace abacus
+
+pub fn close_fd(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll, std.sys.Net } {
+    std.sys.Poll.deregister(mut poll, fd) ?? ()
+    std.sys.Net.close_quiet(std.os.from_raw(fd))
+}

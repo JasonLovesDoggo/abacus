@@ -1,0 +1,146 @@
+namespace abacus
+
+@derive(Copy)
+pub struct Address {
+    client: u64
+    stream: u32
+}
+
+pub struct Hub {
+    keys: std.SecureMap<str, Vec<Address>>
+    count: u64 = 0
+    skipped: u64 = 0
+}
+
+pub struct Subscription {
+    call: Call
+}
+
+@derive(Copy)
+pub struct Delayed {
+    stream: u32
+    n: i64
+}
+
+pub fn unsubscribe(mut a: App, mut s: Client, stream: u32) {
+    for i in 0..s.subscriptions.len() {
+        if s.subscriptions[i].call.stream != stream { continue }
+        let sub = s.subscriptions.swap_remove(i) catch { _ => return }
+        access(mut a, sub.call, 200)
+        a.hub.count -= 1
+        if a.hub.keys.index_of_str_opt(sub.call.key) is .Some(k) {
+            let groups = a.hub.keys.values_view_mut()
+            for j in 0..groups[k].len() {
+                if groups[k][j].client == s.id && groups[k][j].stream == stream {
+                    let _ = groups[k].swap_remove(j) ?? Address { client: 0, stream: 0 }
+                    break
+                }
+            }
+            if groups[k].is_empty() { let _ = a.hub.keys.remove(sub.call.key) }
+        }
+        for j in 0..s.delayed.len() {
+            if s.delayed[j].stream == stream {
+                let _ = s.delayed.swap_remove(j) ?? Delayed { stream: 0, n: 0 }
+                break
+            }
+        }
+        return
+    }
+}
+
+priv fn send_event(mut s: Client, stream: u32, data: str, end: bool) {
+    if s.h2.is_empty() {
+        if end {
+            s.tx.push_str("0\r\n\r\n")
+            s.closing = true
+        } else {
+            s.tx.push_hex(data.len(), 1, .Lower)
+            s.tx.push_str("\r\n")
+            s.tx.push_str(data)
+            s.tx.push_str("\r\n")
+        }
+    } else {
+        s.h2[0].respond_data(stream, data, end, mut s.tx) catch {
+            _ => { s.h2[0].cancel(stream, mut s.tx) },
+        }
+    }
+}
+
+pub fn end_stream(mut a: App, mut s: Client, stream: u32) {
+    send_event(mut s, stream, "", true)
+    unsubscribe(mut a, mut s, stream)
+}
+
+priv fn event(n: i64) -> str { "data: {\"value\":$n}\n\n" }
+
+pub fn subscribe(mut a: App, mut s: Client, move c: Call, initial: Option<i64>) {
+    if a.hub.count >= 16384 || a.draining {
+        let _ = respond(mut a, mut s, c, error(503, "Too many subscribers"))
+        return
+    }
+    if !respond(mut a, mut s, c, Reply { live: true }) { return }
+    let i = a.hub.keys.ensure_str(c.key, [])
+    a.hub.keys.push_at(i, Address { client: s.id, stream: c.stream })
+    a.hub.count += 1
+    if initial is .Some(n) { send_event(mut s, c.stream, event(n), false) }
+    s.subscriptions.push(Subscription { call: move c })
+}
+
+priv fn congested(s: Client, stream: u32) -> bool {
+    s.tx.len() >= 65536 || (!s.h2.is_empty() && s.h2[0].queued_out(stream) >= 16384)
+}
+
+priv fn defer_event(mut skipped: u64, mut s: Client, stream: u32, n: i64) {
+    for i in 0..s.delayed.len() {
+        if s.delayed[i].stream == stream {
+            s.delayed[i].n = n
+            skipped += 1
+            return
+        }
+    }
+    s.delayed.push(Delayed { stream, n })
+}
+
+pub fn catch_up(mut s: Client) {
+    let i: u64 = 0
+    while i < s.delayed.len() {
+        let delayed = s.delayed[i]
+        if congested(s, delayed.stream) {
+            i += 1
+        } else {
+            let _ = s.delayed.swap_remove(i) ?? delayed
+            send_event(mut s, delayed.stream, event(delayed.n), false)
+        }
+    }
+}
+
+pub fn publish(mut a: App, mut clients: Map<u64, Client>, key: str, n: i64) {
+    if a.hub.count == 0 { return }
+    let .Some(group) = a.hub.keys.index_of_str_opt(key) else { return }
+    let data = event(n)
+    let groups = a.hub.keys.values_view()
+    for addr in groups[group] {
+        let .Some(i) = clients.index_of_opt(addr.client) else { continue }
+        let sockets = clients.values_view_mut()
+        if congested(sockets[i], addr.stream) {
+            defer_event(mut a.hub.skipped, mut sockets[i], addr.stream, n)
+            continue
+        }
+        if !sockets[i].delayed.is_empty() { catch_up(mut sockets[i]) }
+        send_event(mut sockets[i], addr.stream, data, false)
+        if !sockets[i].scheduled {
+            sockets[i].scheduled = true
+            a.dirty.push(addr.client)
+        }
+    }
+}
+
+pub fn close_key(mut a: App, mut clients: Map<u64, Client>, key: str) {
+    let .Some(group) = a.hub.keys.remove(key) else { return }
+    for addr in group {
+        let .Some(i) = clients.index_of_opt(addr.client) else { continue }
+        let sockets = clients.values_view_mut()
+        end_stream(mut a, mut sockets[i], addr.stream)
+        schedule(mut a, mut sockets[i])
+    }
+}

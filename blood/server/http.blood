@@ -1,0 +1,258 @@
+namespace abacus
+
+pub struct Client {
+    fd: i32
+    id: u64
+    peer: str
+    metrics: bool
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    // Allocate the stream table only after seeing the h2 preface.
+    h2: Vec<http.H2Conn> = []
+    detected: bool = false
+    scan: u64 = 0
+    continued: bool = false
+    pending: u64 = 0
+    writing: bool = false
+    scheduled: bool = false
+    closing: bool = false
+    broken: bool = false
+    opened: u64
+    last: u64
+    blocked: u64 = 0
+    subscriptions: Vec<Subscription> = []
+    delayed: Vec<Delayed> = []
+}
+
+pub fn schedule(mut a: App, mut s: Client) {
+    if !s.scheduled {
+        a.dirty.push(s.id)
+        s.scheduled = true
+    }
+}
+
+priv fn header(rx: std.bytes.Bytes, head: http.RequestHead, name: str) -> str {
+    let span = http.header(rx, head, name) catch { _ => return "" }
+    std.text.from_utf8_lossy(rx.view_span(span)).trim()
+}
+
+priv fn http1_headers(rx: std.bytes.Bytes, head: http.RequestHead, custom: str) -> Headers {
+    Headers {
+        method: http.method_name(head.method), target: http.target(rx, head),
+        host: header(rx, head, "host"), origin: header(rx, head, "origin"),
+        referer: header(rx, head, "referer"), auth: header(rx, head, "authorization"),
+        forwarded: header(rx, head, "x-forwarded-for"), real: header(rx, head, "x-real-ip"),
+        client: if custom.is_empty() { "" } else { header(rx, head, custom) },
+    }
+}
+
+priv fn http2_headers(fields: Vec<http.H2Field>, custom: str) -> Headers {
+    let h = Headers {}
+    for f in fields {
+        if f.named(":method") { h.method = std.text.from_utf8_lossy(f.value) }
+        else if f.named(":path") { h.target = std.text.from_utf8_lossy(f.value) }
+        else if f.named(":authority") || (h.host.is_empty() && f.named("host")) { h.host = std.text.from_utf8_lossy(f.value) }
+        else if f.named("authorization") { h.auth = std.text.from_utf8_lossy(f.value).trim() }
+        else if f.named("origin") { h.origin = std.text.from_utf8_lossy(f.value) }
+        else if f.named("referer") { h.referer = std.text.from_utf8_lossy(f.value) }
+        else if f.named("x-forwarded-for") {
+            if !h.forwarded.is_empty() { h.forwarded.push(",") }
+            h.forwarded.push(std.text.from_utf8_lossy(f.value))
+        } else if f.named("x-real-ip") { h.real = std.text.from_utf8_lossy(f.value) }
+        if !custom.is_empty() && f.named(custom) { h.client = std.text.from_utf8_lossy(f.value) }
+    }
+    h
+}
+
+priv fn add(mut s: Client, mut fields: Vec<http.H2Field>, name: str, val: str) {
+    if s.h2.is_empty() {
+        s.tx.push_str(name)
+        s.tx.push_str(": ")
+        s.tx.push_str(val)
+        s.tx.push_str("\r\n")
+    } else {
+        fields.push(http.H2Field.new(std.text.ascii_lower_str(name), val))
+    }
+}
+
+priv fn write_reply(a: App, mut s: Client, c: Call, r: Reply, body: [u8]) fails { http.H2Error } {
+    let fields: Vec<http.H2Field> = []
+    let h1 = s.h2.is_empty()
+    if h1 {
+        s.tx.push_str("HTTP/1.1 ${r.code} ${reason(r.code)}\r\n")
+    } else {
+        fields.push(http.H2Field.new(":status", "${r.code}"))
+    }
+    add(mut s, mut fields, "Date", a.date)
+    if c.route == STREAM {
+        add(mut s, mut fields, "Content-Type", "text/event-stream")
+        add(mut s, mut fields, "Cache-Control", "no-cache")
+        add(mut s, mut fields, "X-Accel-Buffering", "no")
+        if h1 { add(mut s, mut fields, "Connection", "keep-alive") }
+    } else if !r.mime.is_empty() {
+        add(mut s, mut fields, "Content-Type", r.mime)
+    }
+    if c.route == HIT_BADGE && r.code == 200 {
+        add(mut s, mut fields, "Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
+    }
+    if !r.location.is_empty() { add(mut s, mut fields, "Location", r.location) }
+    if c.cors {
+        add(mut s, mut fields, "Access-Control-Allow-Origin", "*")
+        if r.code == 204 {
+            add(mut s, mut fields, "Access-Control-Allow-Headers", "Origin,Content-Length,Content-Type,Authorization")
+            add(mut s, mut fields, "Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS")
+            add(mut s, mut fields, "Access-Control-Max-Age", "43200")
+        }
+    }
+    if c.reset != 0 {
+        add(mut s, mut fields, "Ratelimit-Policy", "30;w=10")
+        add(mut s, mut fields, "Ratelimit-Remaining", "${c.remaining}")
+        add(mut s, mut fields, "Ratelimit-Reset", "${c.reset}")
+        if c.retry != 0 { add(mut s, mut fields, "Retry-After", "${c.retry}") }
+    }
+    let empty = c.method == "HEAD" || body.len() == 0
+    if !r.live && r.code != 204 { add(mut s, mut fields, "Content-Length", "${body.len()}") }
+    if h1 {
+        if r.live { s.tx.push_str("Transfer-Encoding: chunked\r\n") }
+        if s.closing && c.route != STREAM { s.tx.push_str("Connection: close\r\n") }
+        s.tx.push_str("\r\n")
+        if !empty { s.tx.push_bytes(body) }
+    } else {
+        s.h2[0].respond_head(c.stream, fields, empty && !r.live, mut s.tx)?
+        if !empty { s.h2[0].respond_data(c.stream, body, true, mut s.tx)? }
+    }
+}
+
+pub fn respond(mut a: App, mut s: Client, c: Call, r: Reply) -> bool {
+    if !r.live { access(mut a, c, r.code) }
+    if s.broken { return false }
+    if s.tx.len() > 1_048_576 {
+        s.broken = true
+        return false
+    }
+    try {
+        if c.route == ICON && r.code == 200 { write_reply(a, mut s, c, r, a.ico)? }
+        else if c.route == SVG && r.code == 200 { write_reply(a, mut s, c, r, a.svg)? }
+        else { write_reply(a, mut s, c, r, r.body)? }
+        true
+    } catch {
+        _ => {
+            if !s.h2.is_empty() { s.h2[0].cancel(c.stream, mut s.tx) }
+            false
+        },
+    }
+}
+
+priv fn request(mut a: App, mut s: Client, stream: u32, h: Headers) needs { std.sys.Random, std.sys.Fs } {
+    let c = Call { client: s.id, stream, start: std.perf.now_ns() }
+    if dispatch(mut a, mut c, h, s.peer, s.metrics) is .Some(r) {
+        let _ = respond(mut a, mut s, c, r)
+    } else if a.db.waiting >= MAX_WAITERS || a.db.bytes + call_size(c) > MAX_QUEUE_BYTES {
+        let _ = respond(mut a, mut s, c, failure(c.route))
+    } else if c.route == STREAM && a.hub.count >= 16384 {
+        let _ = respond(mut a, mut s, c, error(503, "Too many subscribers"))
+    } else {
+        s.pending += 1
+        enqueue(mut a.db, mut a.metrics, move c, a.ttl > 0, false)
+    }
+}
+
+priv fn refuse(mut s: Client, code: u64) {
+    s.tx.push_str("HTTP/1.1 $code ${reason(code)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    s.closing = true
+}
+
+priv fn read_http1(mut a: App, mut s: Client) needs { std.sys.Random, std.sys.Fs } {
+    if !s.subscriptions.is_empty() {
+        if !s.rx.is_empty() { s.broken = true }
+        return
+    }
+    let limits = http.ConnLimits { max_head: 65536, max_headers: 128, max_body: 1048576 }
+    while s.pending == 0 && !s.rx.is_empty() && !s.closing && !s.broken && s.tx.len() < 65536 {
+        match http.next_head(s.rx, mut s.scan, limits) {
+            .More => return,
+            .Refused { status, .. } => {
+                refuse(mut s, status.to_u64())
+                return
+            },
+            .Whole { head, end } => {
+                if head.content_length > limits.max_body {
+                    refuse(mut s, 413)
+                    return
+                }
+                if head.expect_continue && !s.continued {
+                    s.tx.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+                    s.continued = true
+                }
+                let size = end + head.content_length
+                if head.chunked {
+                    let d = http.ChunkedDecoder.new()
+                    let body = std.bytes.Bytes.new()
+                    let n = d.feed_bounded(s.rx.view_range(end, s.rx.len()), mut body, limits.max_body) catch {
+                        _ => {
+                            refuse(mut s, 400)
+                            return
+                        },
+                    }
+                    if !d.is_done() { return }
+                    size = end + n
+                }
+                if s.rx.len() < size { return }
+                let h = http1_headers(s.rx, head, a.client_header)
+                s.rx.consume(size)
+                s.scan = 0
+                s.opened = a.now
+                s.continued = false
+                s.closing = !head.keep_alive
+                request(mut a, mut s, 0, h)
+            },
+        }
+    }
+}
+
+pub fn receive(mut a: App, mut s: Client) needs { std.sys.Random, std.sys.Fs } {
+    if s.closing || s.broken || s.rx.is_empty() { return }
+    if s.rx.len() > 1114112 {
+        refuse(mut s, 413)
+        return
+    }
+    if !s.detected {
+        if s.rx.len() < http.H2_PREFACE.len() && std.bytes.starts_with(http.H2_PREFACE, s.rx) { return }
+        if std.bytes.starts_with(s.rx, http.H2_PREFACE) {
+            let cfg = http.H2Config { max_streams: 1000, max_buffered: 2097152, max_header_list: 65536 }
+            s.h2.push(http.H2Conn.open_with_key(.Server, cfg, a.seed, mut s.tx))
+        }
+        s.detected = true
+    }
+    if s.h2.is_empty() {
+        read_http1(mut a, mut s)
+        return
+    }
+    let at: u64 = 0
+    while at < s.rx.len() && !s.broken && !s.closing {
+        let before = at
+        let event = s.h2[0].receive(s.rx, mut at, mut s.tx) catch {
+            e => {
+                if e.stream != 0 && at > before {
+                    unsubscribe(mut a, mut s, e.stream)
+                    continue
+                }
+                s.closing = true
+                break
+            },
+        }
+        match move event {
+            .Some(.Message { stream: id, message: msg }) => {
+                let h = http2_headers(msg.headers, a.client_header)
+                request(mut a, mut s, id, h)
+                s.opened = a.now
+            },
+            .Some(.Reset { stream: id, .. }) => unsubscribe(mut a, mut s, id),
+            .Some(.GoAway { .. }) => { s.closing = true },
+            _ => {},
+        }
+        if at == before { break }
+    }
+    s.rx.consume(at)
+    catch_up(mut s)
+}
