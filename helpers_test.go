@@ -68,7 +68,10 @@ func serve(t *testing.T, router http.Handler) api {
 
 func connect(t *testing.T, url string) api {
 	client := &http.Client{
-		Timeout:       3 * time.Second,
+		Timeout: 3 * time.Second,
+		// Reusing connections can leave a spare one open, and the server waits for
+		// its first request while shutting down.
+		Transport:     &http.Transport{DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return api{t, url, client, make(http.Header)}
