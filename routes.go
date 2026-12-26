@@ -22,6 +22,9 @@ import (
 // still counts.
 var ctx = context.Background()
 
+// batcher is for the two busiest commands, counting a hit and reading a value.
+var batcher *utils.Batcher
+
 func HitView(c *gin.Context) {
 	if value, ok := hit(c); ok {
 		replyValue(c, value)
@@ -55,13 +58,17 @@ func hit(c *gin.Context) (int64, bool) {
 	if dbKey == "" {
 		return 0, false
 	}
-	value, err := utils.IncrWithTTL.Run(ctx, Client, []string{dbKey}, utils.BaseTTLSeconds).Int64()
-	if err != nil {
+	var value *redis.IntCmd
+	err := batcher.Do(func(p redis.Pipeliner) {
+		value = p.Incr(ctx, dbKey)
+		p.Expire(ctx, dbKey, utils.BaseTTLPeriod) // a counter in use never expires
+	})
+	if err != nil || value.Err() != nil {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return 0, false
 	}
-	utils.ValueEventServer.Send(dbKey, int(value))
-	return value, true
+	utils.ValueEventServer.Send(dbKey, int(value.Val()))
+	return value.Val(), true
 }
 
 // get returns the counter's value, at most GET_CACHE_TTL old. If it can't, it
@@ -86,7 +93,14 @@ func get(c *gin.Context) (int64, bool) {
 // readCounter also pushes the expiry back, so a counter that is still being
 // read never expires.
 func readCounter(dbKey string) (int64, error) {
-	return Client.GetEx(ctx, dbKey, utils.BaseTTLPeriod).Int64()
+	var value *redis.StringCmd
+	err := batcher.Do(func(p redis.Pipeliner) {
+		value = p.GetEx(ctx, dbKey, utils.BaseTTLPeriod)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return value.Int64()
 }
 
 func replyValue(c *gin.Context, value int64) {
