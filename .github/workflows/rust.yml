@@ -1,0 +1,33 @@
+name: Test the Rust server
+on:
+  push:
+    paths:
+      - "rust/**"
+      - "assets/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - "assets/**"
+      - ".github/workflows/rust.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    services:
+      redis:
+        image: valkey/valkey:9.2.2
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.88 --profile minimal --component clippy,rustfmt && rustup default 1.88
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
