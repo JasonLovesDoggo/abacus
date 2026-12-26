@@ -21,8 +21,6 @@ var Prom = struct {
 
 	redisCmdDuration *prometheus.HistogramVec
 	redisCmdErrors   *prometheus.CounterVec
-	sseClientDrops   prometheus.Counter
-	sseMessageDrops  prometheus.Counter
 	HTTPRequestDur   *prometheus.HistogramVec
 }{
 	HTTPRequestDur: prometheus.NewHistogramVec(
@@ -61,14 +59,19 @@ var Prom = struct {
 		},
 		[]string{"pool", "cmd"},
 	),
-	sseClientDrops: prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "abacus_sse_client_drops_total",
-		Help: "SSE client channels evicted because they were full (slow consumer).",
-	}),
-	sseMessageDrops: prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "abacus_sse_message_drops_total",
-		Help: "SSE broadcast messages dropped because the fan-out queue was full.",
-	}),
+}
+
+func registerSSEDrops(registry *prometheus.Registry) {
+	registry.MustRegister(
+		prometheus.NewCounterFunc(
+			prometheus.CounterOpts{Name: "abacus_sse_client_drops_total", Help: "SSE client channels evicted because they were full (slow consumer)."},
+			func() float64 { return float64(SSEClientDrops.Load()) },
+		),
+		prometheus.NewCounterFunc(
+			prometheus.CounterOpts{Name: "abacus_sse_message_drops_total", Help: "SSE broadcast messages dropped because the fan-out queue was full."},
+			func() float64 { return float64(SSEMessageDrops.Load()) },
+		),
+	)
 }
 
 // InitPrometheus registers all collectors and starts the scrape server on addr.
@@ -85,8 +88,6 @@ func InitPrometheus(ctx context.Context, addr string, main, rl *redis.Client) {
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		Prom.redisCmdDuration,
 		Prom.redisCmdErrors,
-		Prom.sseClientDrops,
-		Prom.sseMessageDrops,
 		Prom.HTTPRequestDur,
 	)
 
@@ -116,6 +117,7 @@ func InitPrometheus(ctx context.Context, addr string, main, rl *redis.Client) {
 		prometheus.GaugeOpts{Name: "abacus_sse_message_queue_depth", Help: "Pending items in the SSE broadcast channel."},
 		func() float64 { return float64(len(ValueEventServer.Message)) },
 	))
+	registerSSEDrops(Prom.registry)
 	Prom.registry.MustRegister(prometheus.NewGaugeFunc(
 		prometheus.GaugeOpts{Name: "abacus_stats_paths_tracked", Help: "Unique request paths the stats manager is tracking."},
 		func() float64 {
