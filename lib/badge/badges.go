@@ -107,7 +107,7 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 			return nil, fmt.Errorf("invalid text color: %w", err)
 		}
 	}
-	tmpl, exists := templateFor(style, params.LeftText != "")
+	tmpl, exists := templates[style]
 	if !exists {
 		return nil, fmt.Errorf("unknown badge style: %s", style)
 	}
@@ -130,29 +130,27 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 	textHeight := metrics.ascent + metrics.descent
 	leftWidth := g.textWidth(metrics, params.LeftText) + (paddingH * 2)
 	rightWidth := g.textWidth(metrics, params.RightText) + (paddingH * 2)
-	height := textHeight*lineSpacing + (paddingV * 2)
+	// float64() keeps Go from fusing the multiplication into the addition, which
+	// gives other last digits on some CPUs.
+	height := float64(textHeight*lineSpacing) + (paddingV * 2)
 	textY := paddingV + metrics.ascent + ((height - paddingV*2 - textHeight) / 2) // vertically centered
 
-	return tmpl.render(
-		&[numFields]float64{
-			fieldTotalWidth:  leftWidth + rightWidth,
-			fieldHeight:      height,
-			fieldRadius:      min(max(height*0.15, 2), 5), // rounded in proportion to the height
-			fieldLeftWidth:   leftWidth,
-			fieldRightWidth:  rightWidth,
-			fieldFontSize:    fontSize,
-			fieldLeftTextX:   leftWidth / 2,
-			fieldRightTextX:  leftWidth + (rightWidth / 2),
-			fieldCenterX:     rightWidth / 2,
-			fieldTextY:       textY,
-			fieldShadowTextY: textY - 1,
-		},
-		&[numFields]string{
-			fieldColor:      color,
-			fieldTextColor:  textColor,
-			fieldFontFamily: fontFamily,
-			fieldLeftText:   params.LeftText,
-			fieldRightText:  params.RightText,
-		},
-	), nil
+	return tmpl.render(map[string]string{
+		"LeftText":    escaper.Replace(params.LeftText),
+		"RightText":   escaper.Replace(params.RightText),
+		"Color":       color,
+		"TextColor":   textColor,
+		"FontFamily":  escaper.Replace(fontFamily),
+		"FontSize":    formatNumber(fontSize),
+		"LeftWidth":   formatNumber(leftWidth),
+		"RightWidth":  formatNumber(rightWidth),
+		"TotalWidth":  formatNumber(leftWidth + rightWidth),
+		"Height":      formatNumber(height),
+		"Radius":      formatNumber(min(max(height*0.15, 2), 5)), // in proportion to the height
+		"TextY":       formatNumber(textY),
+		"ShadowTextY": formatNumber(textY - 1),
+		"LeftTextX":   formatNumber(leftWidth / 2),
+		"RightTextX":  formatNumber(leftWidth + (rightWidth / 2)),
+		"CenterX":     formatNumber(rightWidth / 2),
+	}), nil
 }
