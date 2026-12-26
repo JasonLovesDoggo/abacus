@@ -3,7 +3,6 @@
 import contextlib
 import http.client
 import json
-import os
 import pathlib
 import random
 import re
@@ -17,8 +16,9 @@ import h2.config
 import h2.connection
 import h2.events
 import h2.settings
+import hpack
 
-from fixture import HOST, Server, Valkey, port, wait
+from fixture import Server, Valkey, port, wait
 
 
 class H2:
@@ -107,6 +107,16 @@ def streams(s, db):
                 ids = [c.get(key) for _ in range(100)]
                 c.until(lambda: all(c.data[i] for i in ids))
             assert len(c.status) == 1000
+        assert s.metric("abacus_sse_clients_total") == 3000
+        # The client library correctly refuses to open stream 1001. Send a
+        # literal HEADERS frame to test the peer enforcing its own limit.
+        extra = hpack.Encoder().encode([(":method", "GET"), (":scheme", "http"),
+                                        (":authority", "test"), (":path", key)])
+        sock = pool[0].sock
+        sock.sendall(len(extra).to_bytes(3, "big") + struct.pack("!BBI", 1, 5, 2001) + extra)
+        head = sock.recv(9, socket.MSG_WAITALL)
+        assert head[3] == 3 and int.from_bytes(head[5:], "big") == 2001, head
+        assert int.from_bytes(sock.recv(4, socket.MSG_WAITALL), "big") == 7
         assert s.metric("abacus_sse_clients_total") == 3000
         with ThreadPoolExecutor(6) as workers:
             pending = [workers.submit(s.request, "/hit/load/one") for _ in range(24)]
