@@ -30,6 +30,15 @@ func Auth(Client *redis.Client) gin.HandlerFunc {
 		}
 
 		adminDBKey := utils.CreateRawAdminKey(c)
+		if adminDBKey == "" {
+			// Usually already answered: a missing Origin or Referer, or a key
+			// with a slash. An empty namespace isn't.
+			if !c.Writer.Written() {
+				c.Status(http.StatusBadRequest)
+			}
+			c.Abort()
+			return
+		}
 		adminKey, err := Client.Get(context.Background(), adminDBKey).Result()
 		switch {
 		case errors.Is(err, redis.Nil):
