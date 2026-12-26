@@ -102,6 +102,21 @@ func TestPrometheus_UnmatchedRoutesBucketedTogether(t *testing.T) {
 	require.Contains(t, combos[0], "route=unmatched")
 }
 
+// The method comes from the client too, and can be any word.
+func TestPrometheus_UnknownMethodsBucketedTogether(t *testing.T) {
+	resetMetric()
+	r := newTestRouterWithRoutes()
+
+	for i := 0; i < 50; i++ {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("M"+strconv.Itoa(i), "/hit/ns/key", nil))
+	}
+
+	count, combos := metricLabelCombos(t)
+	require.Equal(t, 1, count, "50 made-up methods must collapse to one series, got: %v", combos)
+	require.Contains(t, combos[0], "method=other")
+}
+
 // Status codes must collapse into classes. 200, 201, 204 → "2xx" (one series),
 // not three. Same for 400/401/404 → "4xx".
 func TestPrometheus_StatusCodesCollapseIntoClasses(t *testing.T) {
