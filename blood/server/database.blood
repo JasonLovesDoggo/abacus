@@ -59,6 +59,8 @@ pub struct Database {
     next: u64 = 0
     waiting: u64 = 0
     bytes: u64 = 0
+    calls: Vec<Vec<Call>> = []
+    answers: Vec<Vec<Answer>> = []
     hits: std.SecureMap<str, u64>
     gets: std.SecureMap<str, u64>
 }
@@ -95,6 +97,8 @@ pub fn enqueue(mut db: Database, mut m: Metrics, move c: Call, cache: bool, sing
         if cache { db.gets.insert(c.key.clone(), db.next) }
     }
     let j = Job { kind, at: c.start, key: c.key.clone(), size }
+    j.calls = db.calls.pop() ?? Vec.with_capacity(1)
+    j.replies = db.answers.pop() ?? Vec.with_capacity(2)
     j.calls.push(move c)
     db.jobs.insert(db.next, move j)
     db.next += 1
@@ -145,6 +149,14 @@ end
 return redis.call('SET',KEYS[1],ARGV[3],'XX','EX',ARGV[4])
 """
 
+priv fn bulk(mut out: std.bytes.Bytes, key: str) {
+    out.push_byte('$')
+    out.push_u64(key.len())
+    out.push_str("\r\n")
+    out.push_str(key)
+    out.push_str("\r\n")
+}
+
 priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
     if j.kind == SAVE {
         let total: u64 = 0
@@ -161,12 +173,19 @@ priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
         return
     }
     if j.kind == HIT {
-        command(mut out, ["INCRBY", j.key.clone(), "${j.calls.len()}"])
-        command(mut out, ["EXPIRE", j.key.clone(), TTL])
+        out.push_str("*3\r\n$6\r\nINCRBY\r\n")
+        bulk(mut out, j.key)
+        bulk(mut out, "${j.calls.len()}")
+        out.push_str("*3\r\n$6\r\nEXPIRE\r\n")
+        bulk(mut out, j.key)
+        bulk(mut out, TTL)
         j.cmd = 0
         j.expected = 2
     } else if j.kind == GET {
-        command(mut out, ["GETEX", j.key.clone(), "EX", TTL])
+        out.push_str("*4\r\n$5\r\nGETEX\r\n")
+        bulk(mut out, j.key)
+        out.push_str("$2\r\nEX\r\n")
+        bulk(mut out, TTL)
         j.cmd = 2
     } else if j.kind == STREAM {
         command(mut out, ["GET", j.key.clone()])

@@ -100,6 +100,11 @@ priv fn nibble(c: u8) -> u8 {
 
 pub fn decode(raw: str, plus: bool) -> Option<str> from {} {
     if !raw.contains("%") && (!plus || !raw.contains("+")) { return .Some(raw.clone()) }
+    let .Some(out) = decoded_bytes(raw, plus) else { return .None }
+    .Some(std.bytes.Bytes.into_str_lossy(move out))
+}
+
+priv fn decoded_bytes(raw: str, plus: bool) -> Option<std.bytes.Bytes> from {} {
     let out = std.bytes.Bytes.with_capacity(raw.len())
     let i: u64 = 0
     while i < raw.len() {
@@ -116,10 +121,15 @@ pub fn decode(raw: str, plus: bool) -> Option<str> from {} {
             i += 1
         }
     }
-    .Some(std.bytes.Bytes.into_str_lossy(move out))
+    .Some(move out)
 }
 
 pub fn query(raw: str, name: str) -> Option<str> from {} {
+    let .Some(out) = query_bytes(raw, name) else { return .None }
+    .Some(std.bytes.Bytes.into_str_lossy(move out))
+}
+
+pub fn query_bytes(raw: str, name: str) -> Option<std.bytes.Bytes> from {} {
     if raw.is_empty() { return .None }
     let start: u64 = 0
     while start < raw.len() {
@@ -128,8 +138,8 @@ pub fn query(raw: str, name: str) -> Option<str> from {} {
         if !pair.contains(";") {
             let sep = pair.find("=") ?? pair.len()
             if (decode(pair[0..sep].clone(), true) ?? "") == name {
-                if sep == pair.len() { return .Some("") }
-                if decode(pair[sep + 1..pair.len()].clone(), true) is .Some(v) { return .Some(move v) }
+                if sep == pair.len() { return .Some(std.bytes.Bytes.new()) }
+                if decoded_bytes(pair[sep + 1..pair.len()].clone(), true) is .Some(v) { return .Some(move v) }
             }
         }
         start = end + 1

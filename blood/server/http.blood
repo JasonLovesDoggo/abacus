@@ -131,9 +131,15 @@ pub fn respond(mut a: App, mut s: Client, c: Call, r: Reply) -> bool {
         return false
     }
     try {
-        if c.route == ICON && r.code == 200 { write_reply(a, mut s, c, r, a.ico)? }
+        let svg = c.route == GET_BADGE && r.code == 200 && r.mime == "image/svg+xml"
+        let simple = r.mime == JSON && (r.code == 200 || r.code == 404 || r.code == 429)
+        if !s.h2.is_empty() && !c.cors && c.route != STREAM && (simple || svg) {
+            fast_reply(mut a, mut s, c, r, svg)?
+        } else if c.route == ICON && r.code == 200 { write_reply(a, mut s, c, r, a.ico)? }
         else if c.route == SVG && r.code == 200 { write_reply(a, mut s, c, r, a.svg)? }
-        else { write_reply(a, mut s, c, r, r.body)? }
+        else if (c.route == HIT_BADGE || c.route == GET_BADGE) && r.code == 200 && r.mime == "image/svg+xml" {
+            write_reply(a, mut s, c, r, a.badge_buffer)?
+        } else { write_reply(a, mut s, c, r, r.body)? }
         true
     } catch {
         _ => {
@@ -162,6 +168,26 @@ priv fn refuse(mut s: Client, code: u64) {
     s.closing = true
 }
 
+// Gin skips malformed form pairs. Retry a rejected head with only the
+// query percent signs masked, keeping every span relative to the original.
+priv fn next_head(rx: std.bytes.Bytes, mut scan: u64, limits: http.ConnLimits) -> http.HeadStep {
+    let parsed = http.next_head(rx, mut scan, limits)
+    if !(parsed is .Refused { status: 400, .. }) { return parsed }
+    let end = std.num.min(rx.len(), limits.max_head)
+    let line = std.bytes.find_byte(rx, 0, end, '\r')
+    let mark = std.bytes.find_byte(rx, 0, line, '?')
+    if mark == line { return parsed }
+    let last = std.bytes.find_byte(rx, mark, line, ' ')
+    let masked = std.bytes.Bytes.new()
+    masked.push_bytes(rx.view_range(0, end))
+    let bytes = masked.slice_mut(mark, last)
+    for i in 0..bytes.len() {
+        if bytes[i] == '%' { bytes[i] = '_' }
+    }
+    let offset: u64 = 0
+    http.next_head(masked, mut offset, limits)
+}
+
 priv fn read_http1(mut a: App, mut s: Client) needs { std.sys.Random, std.sys.Fs } {
     if !s.subscriptions.is_empty() {
         if !s.rx.is_empty() { s.broken = true }
@@ -169,7 +195,7 @@ priv fn read_http1(mut a: App, mut s: Client) needs { std.sys.Random, std.sys.Fs
     }
     let limits = http.ConnLimits { max_head: 65536, max_headers: 128, max_body: 1048576 }
     while s.pending == 0 && !s.rx.is_empty() && !s.closing && !s.broken && s.tx.len() < 65536 {
-        match http.next_head(s.rx, mut s.scan, limits) {
+        match next_head(s.rx, mut s.scan, limits) {
             .More => return,
             .Refused { status, .. } => {
                 refuse(mut s, status.to_u64())

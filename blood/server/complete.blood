@@ -101,6 +101,11 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
         }
         deliver(mut a, mut clients, move c, reply, result.value)
     }
+    if a.db.calls.len() < 1024 && j.calls.cap() <= 16 {
+        a.db.calls.push(std.mem.replace(mut j.calls, []))
+        j.replies.clear()
+        a.db.answers.push(std.mem.replace(mut j.replies, []))
+    }
 }
 
 pub fn disconnect(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.Poller) needs { std.sys.Poll, std.sys.Net } {

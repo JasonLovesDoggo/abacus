@@ -95,6 +95,8 @@ pub struct App {
     clients: std.SecureMap<str, Window>
     cache: std.SecureMap<str, Counter>
     metrics: Metrics
+    headers: Vec<Prepared> = Vec.filled(128, Prepared {})
+    badge_buffer: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1600)
     badges: badge.Badges
     svg: Vec<u8>
     ico: Vec<u8>
@@ -107,6 +109,7 @@ pub struct App {
 
 priv fn forwarded(raw: str) -> str {
     if raw.is_empty() { return "" }
+    if !raw.contains(",") { return try { std.sys.IpAddr.parse(raw.trim_view())?.text() } catch { _ => "" } }
     let first = ""
     for part in raw.split(",") {
         let ip = std.sys.IpAddr.parse(part.trim()) catch { _ => return "" }
@@ -155,22 +158,24 @@ pub fn value(n: i64, raw: str) -> Reply {
 }
 
 pub fn counter(mut a: App, c: Call, result: Counter) -> Reply {
-    if result.missing { return error(404, "Key not found") }
+    if result.missing { return Reply { code: 404, body: "{\"error\":\"Key not found\"}" } }
     let n = result.value ?? 0
     if c.route == GET || c.route == HIT { return value(n, c.raw) }
     if result.value.is_none() { return error(500, "Failed to get data. Invalid data format.") }
+    let label: Option<Vec<u8>> = .None
+    if query_bytes(c.raw, "text") is .Some(bytes) { label = .Some(std.bytes.Bytes.into_vec(move bytes)) }
     let p = badge.Params {
         bgcolor: query(c.raw, "bgcolor"), textcolor: query(c.raw, "textcolor"),
-        text: query(c.raw, "text"), style: query(c.raw, "style"),
+        raw_text: move label, style: query(c.raw, "style"),
         fontsize: query(c.raw, "fontsize"), font: query(c.raw, "font"),
     }
-    let data = a.badges.render(p, n) catch {
+    a.badges.render_into(p, n, mut a.badge_buffer) catch {
         e => {
             if c.route == GET_BADGE { return error(500, "Failed to get SVG data.") }
             return Reply { code: 500, body: "{\"error:\":${quote(e.text)}}" }
         },
     }
-    Reply { mime: "image/svg+xml", body: std.bytes.Bytes.into_str_lossy(move data) }
+    Reply { mime: "image/svg+xml" }
 }
 
 priv fn prepare_owner(mut c: Call) {
@@ -194,7 +199,7 @@ priv fn prepare_owner(mut c: Call) {
 pub fn dispatch(mut a: App, mut c: Call, h: Headers, peer: str, metrics: bool) -> Option<Reply> needs { std.sys.Random, std.sys.Fs } {
     c.method = h.method.clone()
     if metrics {
-        if h.target.split("?")[0] != "/metrics" { return .Some(Reply { code: 404, mime: "" }) }
+        if h.target != "/metrics" && !h.target.starts_with("/metrics?") { return .Some(Reply { code: 404, mime: "" }) }
         return .Some(Reply { mime: "text/plain; version=0.0.4; charset=utf-8", body: render_metrics(a) })
     }
     let sep = h.target.find("?") ?? h.target.len()
@@ -222,7 +227,7 @@ pub fn dispatch(mut a: App, mut c: Call, h: Headers, peer: str, metrics: bool) -
         a.metrics.pending[r.id] += 1
         a.metrics.seen[r.id] = true
         if a.rate_limit && limit(mut a.clients, mut c, a.second) {
-            return .Some(error(429, "Too many requests. Try again in ${c.retry}s"))
+            return .Some(Reply { code: 429, body: "{\"error\":\"Too many requests. Try again in ${c.retry}s\"}" })
         }
     }
     if r.id == DOCS || r.id == UNKNOWN { return .Some(redirect(c.method, 308, "https://jasoncameron.dev/abacus/")) }
