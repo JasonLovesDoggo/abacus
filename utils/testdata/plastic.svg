@@ -1,0 +1,23 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="186" height="34.78125">
+  <linearGradient id="gradient" x2="0" y2="100%">
+    <stop offset="0%" stop-color="#fff" stop-opacity=".7"/>
+    <stop offset="100%" stop-opacity=".1"/>
+  </linearGradient>
+  <mask id="round">
+    <rect width="186" height="34.78125" rx="5" fill="#fff"/>
+  </mask>
+  <g mask="url(#round)">
+    <rect width="141" height="34.78125" fill="#555"/>
+    <rect x="141" width="45" height="34.78125" fill="#F50"/>
+    <rect width="186" height="34.78125" fill="url(#gradient)"/>
+  </g>
+  <g fill="#000000" text-anchor="middle" font-family="JetBrainsMono,DejaVu Sans,Verdana,Geneva,sans-serif" font-size="14">
+    
+      <text x="70.5" y="21.4296875" fill="#010101" fill-opacity=".3">&lt;b&gt; &amp; &#34;c&#34; &#39;d&#39;&#43;e</text>
+      <text x="70.5" y="22.4296875">&lt;b&gt; &amp; &#34;c&#34; &#39;d&#39;&#43;e</text>
+    
+    <text x="163.5" y="21.4296875" fill="#010101" fill-opacity=".3">-42</text>
+    <text x="163.5" y="22.4296875">-42</text>
+  </g>
+</svg>
