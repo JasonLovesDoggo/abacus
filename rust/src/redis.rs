@@ -20,8 +20,9 @@ use tokio::time::Instant;
 use crate::App;
 use crate::metrics::Redis as Command;
 
-/// Matches the Go client: 500 ms for a reply, 1.2 s to get a connection.
-const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+/// The Go client gives up on a reply after 500 ms and sends the command again,
+/// which can count a hit twice. Wait about as long in total, but send it once.
+const REPLY_TIMEOUT: Duration = Duration::from_millis(1500);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1200);
 /// Commands waiting to be written. Past this, new ones fail at once.
 const MAX_QUEUED: usize = 50_000;
@@ -285,7 +286,7 @@ impl Client {
     async fn serve(&self, mut stream: TcpStream, mut input: BytesMut, app: &App) -> std::io::Error {
         let (mut reader, mut writer) = stream.split();
         let mut writing = BytesMut::new();
-        let mut watchdog = tokio::time::interval(REPLY_TIMEOUT / 5);
+        let mut watchdog = tokio::time::interval(REPLY_TIMEOUT / 12);
         loop {
             if !writing.has_remaining() {
                 self.encode_hits();
