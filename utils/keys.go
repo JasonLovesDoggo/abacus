@@ -2,180 +2,138 @@ package utils
 
 import (
 	"crypto/rand"
-	"fmt"
+	"errors"
 	"log"
-	"math/big"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 
-	"github.com/joho/godotenv"
-
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
 )
 
-var validationRegex = regexp.MustCompile(`^[A-Za-z0-9_\-.]{3,64}$`)
+// nameChars are the 64 characters that random names use. Names in URLs may
+// also contain dots.
+const nameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
-// truncateString truncates the string to a maximum of 64 characters. If the string is less than 3 characters,
-// it will be left padded with dots.
-func truncateString(s string) string {
-
-	strLen := len(s)
-	if strLen < MinLength {
-		return strings.Repeat(".", MinLength-strLen) + s
-	}
-	if strLen > MaxLength {
-		return s[:MaxLength]
-	}
-	return s
-
+// Fail answers the request with an error message.
+func Fail(c *gin.Context, status int, message string) {
+	c.JSON(status, gin.H{"error": message})
 }
 
-func convertReserved(c *gin.Context, input string) string {
-	input = strings.Trim(input, "/")
-	if input == ":HOST:" {
-		origin := c.Request.Header.Get("Origin")
-		if origin == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Origin header is required if :HOST: is used"})
-			return ""
-		}
-		// Added validation for Origin header
-		if !validateURL(origin) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Origin header format"})
-			return ""
-		}
-		return truncateString(origin)
-	} else if input == ":PATH:" {
-		path := c.Request.Header.Get("Referer")
-		if path == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Referer header is required if :PATH: is used"})
-			return ""
-		}
-		// Added validation for Referer header
-		if !validateURL(path) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Referer header format"})
-			return ""
-		}
-		// todo: should we split and only store the actual PATH part? Changing this may break existing clients.
-		return truncateString(path)
-	}
-
-	return input
+// CounterKey returns the Redis key of the counter named in the URL. If the name
+// isn't valid, it answers the request itself and returns "".
+func CounterKey(c *gin.Context) string {
+	return counterKey(c, true)
 }
 
-func CreateRawAdminKey(c *gin.Context) string {
-	namespace, key := GetNamespaceKey(c)
-	namespace = convertReserved(c, namespace)
-	key = convertReserved(c, key)
-	if key == "" || namespace == "" {
-		return ""
-	}
-	return "A:" + namespace + ":" + key
-
+// UncheckedCounterKey is CounterKey without the rules on length and characters.
+func UncheckedCounterKey(c *gin.Context) string {
+	return counterKey(c, false)
 }
-func CreateKey(c *gin.Context, namespace, key string, skipValidation bool) string {
-	namespace = convertReserved(c, namespace)
-	if namespace == "" {
+
+func counterKey(c *gin.Context, check bool) string {
+	namespace, key := NamespaceAndKey(c)
+	if namespace == "" || key == "" {
 		return ""
 	}
-	key = convertReserved(c, key)
-	if key == "" {
+	if namespace = resolve(c, namespace); namespace == "" {
 		return ""
 	}
-	if skipValidation == false {
+	if key = resolve(c, key); key == "" {
+		return ""
+	}
+	if check {
 		if err := validate(namespace); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid namespace: " + err.Error()})
+			Fail(c, http.StatusBadRequest, "Invalid namespace: "+err.Error())
 			return ""
 		}
 		if err := validate(key); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid key: " + err.Error()})
+			Fail(c, http.StatusBadRequest, "Invalid key: "+err.Error())
 			return ""
 		}
 	}
 	return "K:" + namespace + ":" + key
 }
 
-// validate checks if the namespace/key meet the validation criteria.
-func validate(input string) error {
-	if len(input) < 3 || len(input) > 64 {
-		return fmt.Errorf("length must be between 3 and 64 characters inclusive")
-	}
-	match := validationRegex.MatchString(input)
-	if !match {
-		return fmt.Errorf("must match the pattern ^[A-Za-z0-9_\\-.]{3,64}$")
-	}
-	return nil
+// AdminKey returns the Redis key that holds the admin token of a counter.
+func AdminKey(counterKey string) string {
+	return "A:" + strings.TrimPrefix(counterKey, "K:")
 }
 
-func GetNamespaceKey(c *gin.Context) (string, string) {
-	var namespace, key string
+// NamespaceAndKey returns the two parts of a counter's name as they are in the
+// URL. A name with only one part is a key in the namespace "default".
+func NamespaceAndKey(c *gin.Context) (namespace, key string) {
+	namespace = c.Param("namespace")
 	key = strings.Trim(c.Param("key"), "/")
 	if strings.Contains(key, "/") {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Route not found. Use /create/:namespace/:key or /hit/:key instead."})
+		Fail(c, http.StatusNotFound, "Route not found. Use /create/:namespace/:key or /hit/:key instead.")
 		return "", ""
 	}
-	if !(len(key) > 0) {
-		namespace = "default"
-		key = c.Param("namespace")
-	} else {
-		namespace = c.Param("namespace")
+	if key == "" {
+		return "default", namespace
 	}
 	return namespace, key
 }
 
-func CreateAdminKey(key string) string {
-	// remove the K: prefix
-	key = strings.TrimPrefix(key, "K:")
-	return "A:" + key
+// resolve replaces the reserved names :HOST: and :PATH: with the page the
+// request came from. If the browser didn't say, it answers the request itself
+// and returns "".
+func resolve(c *gin.Context, name string) string {
+	name = strings.Trim(name, "/")
+	var header string
+	switch name {
+	case ":HOST:":
+		header = "Origin"
+	case ":PATH:":
+		// todo: should we split and only store the actual PATH part? Changing this may break existing clients.
+		header = "Referer"
+	default:
+		return name
+	}
+
+	url := c.GetHeader(header)
+	if url == "" {
+		Fail(c, http.StatusBadRequest, header+" header is required if "+name+" is used")
+		return ""
+	}
+	if !validURL(url) {
+		Fail(c, http.StatusBadRequest, "Invalid "+header+" header format")
+		return ""
+	}
+	return url[:min(len(url), MaxLength)]
+}
+
+func validURL(url string) bool {
+	return (strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://")) &&
+		!strings.ContainsAny(url, " \t\n\r<>\"'\\%{}")
+}
+
+func validate(name string) error {
+	if len(name) < MinLength || len(name) > MaxLength {
+		return errors.New("length must be between 3 and 64 characters inclusive")
+	}
+	if strings.Trim(name, nameChars+".") != "" { // something else is left
+		return errors.New(`must match the pattern ^[A-Za-z0-9_\-.]{3,64}$`)
+	}
+	return nil
+}
+
+// RandomName returns a name that can't be guessed.
+func RandomName(length int) string {
+	name := make([]byte, length)
+	_, _ = rand.Read(name) // never fails
+	for i, b := range name {
+		name[i] = nameChars[b%64]
+	}
+	return string(name)
 }
 
 func LoadEnv() {
-	if _, err := os.Stat(".env"); os.IsNotExist(err) {
+	err := godotenv.Load()
+	if errors.Is(err, os.ErrNotExist) {
 		log.Println("No .env file found")
-	} else {
-		err := godotenv.Load()
-		if err != nil {
-			log.Fatalf("Error loading .env file")
-		}
+	} else if err != nil {
+		log.Fatalf("Error loading .env file: %v", err)
 	}
-}
-
-func GenerateRandomString(length int) (string, error) {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
-	charsetLen := big.NewInt(int64(len(charset)))
-
-	// Generate random indices and construct the string
-	result := make([]byte, length)
-	for i := range result {
-		randIndex, err := rand.Int(rand.Reader, charsetLen)
-		if err != nil {
-			return "", err
-		}
-		result[i] = charset[randIndex.Int64()]
-	}
-	return string(result), nil
-}
-
-// Add this function to validate URLs
-func validateURL(input string) bool {
-	// Basic validation for URLs - check for common protocols, no spaces, etc.
-	if input == "" {
-		return false
-	}
-
-	// Check for valid URL protocols
-	validProtocols := []string{"http://", "https://"}
-	hasValidProtocol := false
-	for _, protocol := range validProtocols {
-		if strings.HasPrefix(input, protocol) {
-			hasValidProtocol = true
-			break
-		}
-	}
-
-	// Check for invalid characters
-	containsInvalidChars := strings.ContainsAny(input, " \t\n\r<>\"'\\%{}")
-
-	return hasValidProtocol && !containsInvalidChars
 }

@@ -6,490 +6,335 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/google/uuid"
-
 	"pkg.jsn.cam/abacus/utils"
-
-	"github.com/gin-gonic/gin"
 )
 
-func StreamValueView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		c.AbortWithStatus(http.StatusBadRequest)
+// Handlers don't stop their Redis commands when the client leaves, so a hit
+// still counts.
+var ctx = context.Background()
+
+func HitView(c *gin.Context) {
+	if value, ok := hit(c); ok {
+		replyValue(c, value)
+	}
+}
+
+func HitShieldView(c *gin.Context) {
+	if value, ok := hit(c); ok {
+		// GitHub's image proxy caches badges otherwise.
+		c.Header("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
+		replyBadge(c, value)
+	}
+}
+
+func GetView(c *gin.Context) {
+	if value, ok := get(c); ok {
+		replyValue(c, value)
+	}
+}
+
+func GetShieldView(c *gin.Context) {
+	if value, ok := get(c); ok {
+		replyBadge(c, value)
+	}
+}
+
+// hit counts one hit and returns the new value. If it can't, it answers the
+// request itself and returns false.
+func hit(c *gin.Context) (int64, bool) {
+	dbKey := utils.CounterKey(c)
+	if dbKey == "" {
+		return 0, false
+	}
+	value, err := utils.IncrWithTTL.Run(ctx, Client, []string{dbKey}, utils.BaseTTLSeconds).Int64()
+	if err != nil {
+		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
+		return 0, false
+	}
+	utils.ValueEventServer.Send(dbKey, int(value))
+	return value, true
+}
+
+// get returns the counter's value, at most GET_CACHE_TTL old. If it can't, it
+// answers the request itself and returns false.
+func get(c *gin.Context) (int64, bool) {
+	dbKey := utils.CounterKey(c)
+	if dbKey == "" {
+		return 0, false
+	}
+	value, err := utils.GetCacheV.Fetch(dbKey, readCounter)
+	if errors.Is(err, redis.Nil) {
+		utils.Fail(c, http.StatusNotFound, "Key not found")
+		return 0, false
+	}
+	if err != nil {
+		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
+		return 0, false
+	}
+	return value, true
+}
+
+// readCounter also pushes the expiry back, so a counter that is still being
+// read never expires.
+func readCounter(dbKey string) (int64, error) {
+	return Client.GetEx(ctx, dbKey, utils.BaseTTLPeriod).Int64()
+}
+
+func replyValue(c *gin.Context, value int64) {
+	if c.Query("callback") != "" {
+		c.JSONP(http.StatusOK, gin.H{"value": value})
 		return
 	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", fmt.Appendf(nil, `{"value":%d}`, value))
+}
 
-	dbKey := utils.CreateKey(c, namespace, key, false)
+func replyBadge(c *gin.Context, value int64) {
+	svg, err := utils.GenerateBadge(c, value)
+	if err != nil {
+		utils.Fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.Data(http.StatusOK, "image/svg+xml", svg)
+}
+
+// StreamValueView sends the counter's value now and each time it changes.
+func StreamValueView(c *gin.Context) {
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no") // proxies should pass events on at once
+
+	dbKey := utils.CounterKey(c)
 	if dbKey == "" {
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
 
-	// Set SSE headers
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-
-	// Send them now, so the client knows it is connected even if the counter
-	// doesn't exist yet and there is no value to send.
+	// Send the headers now, so the client knows it is connected even if the
+	// counter doesn't exist yet and there is no value to send.
 	c.Writer.Flush()
 
-	// Canceled when the client disconnects.
-	ctx := c.Request.Context()
-
 	// Subscribe before reading the current value, so no update is missed.
-	clientChan := utils.ValueEventServer.Subscribe(dbKey)
-	defer utils.ValueEventServer.Unsubscribe(dbKey, clientChan)
+	updates := utils.ValueEventServer.Subscribe(dbKey)
+	defer utils.ValueEventServer.Unsubscribe(dbKey, updates)
 
-	// Send initial value. redis.Nil = key doesn't exist yet (legit, just stream
-	// future updates). Any other error gets logged so it isn't silently lost.
-	initialVal, err := Client.Get(context.Background(), dbKey).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		log.Printf("StreamValueView initial GET for %s failed: %v", dbKey, err)
-	} else if count, convErr := strconv.Atoi(initialVal); convErr == nil {
-		// Keep your exact format
-		if _, werr := c.Writer.WriteString(fmt.Sprintf("data: {\"value\":%d}\n\n", count)); werr != nil {
-			log.Printf("Error writing to client: %v", werr)
-			return
-		}
+	value, err := Client.Get(ctx, dbKey).Int()
+	if err == nil {
+		sendEvent(c.Writer, value)
 		c.Writer.Flush()
+	} else if !errors.Is(err, redis.Nil) {
+		log.Printf("Reading %s for a new stream failed: %v", dbKey, err)
 	}
 
-	// Stream updates
 	c.Stream(func(w io.Writer) bool {
 		select {
-		case <-ctx.Done():
+		case <-c.Request.Context().Done():
 			return false
-		case count, ok := <-clientChan:
-			if !ok {
-				return false
-			}
-			// Keep your exact format
-			_, err := c.Writer.WriteString(fmt.Sprintf("data: {\"value\":%d}\n\n", count))
-			if err != nil {
-				log.Printf("Error writing to client: %v", err)
-				return false
-			}
-			c.Writer.Flush()
-			return true
+		case value, open := <-updates:
+			return open && sendEvent(w, value) == nil
 		}
 	})
 }
 
-func HitView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-	// INCR and TTL refresh in one command.
-	val, err := utils.IncrWithTTL.Run(context.Background(), Client,
-		[]string{dbKey}, int(utils.BaseTTLPeriod.Seconds())).Int64()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-	// check if val is is greater than the max value of an int
-	if val > math.MaxInt {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Value is too large. Max value is " + strconv.Itoa(math.
-			MaxInt), "message": "If you are seeing this error and have a legitimate use case, please contact me @ abacus@jasoncameron.dev"})
-		return
-	}
-	// #nosec G115 -- val is checked against math.MaxInt above.
-	utils.SetStream(dbKey, int(val)) // non-blocking send
-	if c.Query("callback") != "" {
-		c.JSONP(http.StatusOK, gin.H{"value": val})
-
-	} else {
-		c.JSON(http.StatusOK, gin.H{"value": val})
-
-	}
-}
-
-func HitShieldView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-	// INCR and TTL refresh in one command.
-	val, err := utils.IncrWithTTL.Run(context.Background(), Client,
-		[]string{dbKey}, int(utils.BaseTTLPeriod.Seconds())).Int64()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-	// check if val is is greater than the max value of an int
-	if val > math.MaxInt {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Value is too large. Max value is " + strconv.Itoa(math.
-			MaxInt), "message": "If you are seeing this error and have a legitimate use case, please contact me @ abacus@jasoncameron.dev"})
-		return
-	}
-	// #nosec G115 -- val is checked against math.MaxInt above.
-	utils.SetStream(dbKey, int(val)) // non-blocking send
-
-	badgeSVG, err := utils.GenerateBadge(c, val)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error:": err.Error()})
-		return
-	}
-	c.Header("Content-Type", "image/svg+xml")
-	// github camo likes caching this
-	c.Header("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
-	c.Data(http.StatusOK, "image/svg+xml", badgeSVG)
-}
-
-func GetView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-
-	// Fetch via in-process micro-cache. singleflight collapses concurrent
-	// fills for the same key into one Redis GET. Misses, including the
-	// "key doesn't exist" case, are cached for the TTL window.
-	val, notFound, err := utils.GetCacheV.Fetch(dbKey, func() (string, bool, error) {
-		return utils.RedisGetThrough(context.Background(), Client, dbKey)
-	})
-	if notFound {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Key not found"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-
-	intval, _ := strconv.Atoi(val)
-	if c.Query("callback") != "" {
-		c.JSONP(http.StatusOK, gin.H{"value": intval})
-
-	} else {
-		c.JSON(http.StatusOK, gin.H{"value": intval})
-
-	}
-}
-
-func GetShieldView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-
-	val, notFound, err := utils.GetCacheV.Fetch(dbKey, func() (string, bool, error) {
-		return utils.RedisGetThrough(context.Background(), Client, dbKey)
-	})
-	if notFound {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Key not found"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-
-	intval, convErr := strconv.ParseInt(val, 10, 64)
-	if convErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Invalid data format."})
-		return
-	}
-
-	badgeSVG, err := utils.GenerateBadge(c, intval)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get SVG data."})
-		return
-	}
-	c.Header("Content-Type", "image/svg+xml")
-	c.Data(http.StatusOK, "image/svg+xml", badgeSVG)
+func sendEvent(w io.Writer, value int) error {
+	_, err := fmt.Fprintf(w, "data: {\"value\":%d}\n\n", value)
+	return err
 }
 
 func CreateRandomView(c *gin.Context) {
-	key, _ := utils.GenerateRandomString(16)
-	namespace, err := utils.GenerateRandomString(16)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate random string. Try again later."})
-		return
+	c.Params = gin.Params{
+		{Key: "namespace", Value: utils.RandomName(16)},
+		{Key: "key", Value: utils.RandomName(16)},
 	}
-
-	c.Params = gin.Params{gin.Param{Key: "namespace", Value: namespace}, gin.Param{Key: "key", Value: key}}
 	CreateView(c)
 }
+
 func CreateView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
+	dbKey := utils.CounterKey(c)
+	if dbKey == "" {
 		return
 	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-	initialValue, err := strconv.Atoi(c.DefaultQuery("initializer", "0"))
+	value, err := strconv.Atoi(c.DefaultQuery("initializer", "0"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "initializer must be a number"})
+		utils.Fail(c, http.StatusBadRequest, "initializer must be a number")
 		return
 	}
-	AdminKey := uuid.New().String()
-	created, err := utils.CreateWithAdmin.Run(
-		context.Background(), Client,
-		[]string{dbKey, utils.CreateAdminKey(dbKey)},
-		initialValue, int(utils.BaseTTLPeriod.Seconds()), AdminKey,
-	).Int()
+	adminKey := uuid.NewString()
+	created, err := utils.CreateWithAdmin.Run(ctx, Client,
+		[]string{dbKey, utils.AdminKey(dbKey)},
+		value, utils.BaseTTLSeconds, adminKey).Bool()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create. Try again later."})
+		utils.Fail(c, http.StatusInternalServerError, "Failed to create. Try again later.")
 		return
 	}
-	if created == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "Key already exists, please use a different key."})
+	if !created {
+		utils.Fail(c, http.StatusConflict, "Key already exists, please use a different key.")
 		return
 	}
-	utils.SetStream(dbKey, initialValue)
-	c.JSON(http.StatusCreated, gin.H{"key": key, "namespace": namespace, "admin_key": AdminKey, "value": initialValue})
+	utils.ValueEventServer.Send(dbKey, value)
+	namespace, key := utils.NamespaceAndKey(c)
+	c.JSON(http.StatusCreated, gin.H{"key": key, "namespace": namespace, "admin_key": adminKey, "value": value})
 }
 
 func InfoView(c *gin.Context) { // todo: write docs on what negative values mean (https://redis.io/commands/ttl/)
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, true)
-	if dbKey == "" { // error is handled in CreateKey
+	dbKey := utils.UncheckedCounterKey(c)
+	if dbKey == "" {
 		return
 	}
 
-	// One pipelined RTT instead of three sequential GET/EXISTS/TTL.
-	ctx := context.Background()
 	pipe := Client.Pipeline()
-	getCmd := pipe.Get(ctx, dbKey)
-	existsCmd := pipe.Exists(ctx, utils.CreateAdminKey(dbKey))
-	ttlCmd := pipe.TTL(ctx, dbKey)
+	hasAdmin := pipe.Exists(ctx, utils.AdminKey(dbKey))
+	ttl := pipe.TTL(ctx, dbKey)
+	// Last, because Exec returns the first error, and a missing counter is one.
+	get := pipe.Get(ctx, dbKey)
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		// Real transport failure. Don't fabricate exists=true.
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-	// Re-check each cmd individually; pipeline Exec returns only the first error.
-	if err := existsCmd.Err(); err != nil && !errors.Is(err, redis.Nil) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
-		return
-	}
-	if err := ttlCmd.Err(); err != nil && !errors.Is(err, redis.Nil) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get data. Try again later."})
+		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return
 	}
 
-	count, _ := strconv.Atoi(getCmd.Val())
-	isGenuine := existsCmd.Val() == 0
-	expiresAt := ttlCmd.Val()
-	exists := expiresAt != -2
-	if !exists {
-		count = -1
+	expiresIn := ttl.Val()
+	exists := expiresIn != -2
+	value := -1
+	if exists {
+		value, _ = get.Int()
 	}
-	c.JSON(http.StatusOK, gin.H{"value": count, "full_key": dbKey, "is_genuine": isGenuine, "expires_in": expiresAt.Seconds(), "expires_str": expiresAt.String(), "exists": exists})
+	c.JSON(http.StatusOK, gin.H{
+		"value":       value,
+		"full_key":    dbKey,
+		"is_genuine":  hasAdmin.Val() == 0,
+		"expires_in":  expiresIn.Seconds(),
+		"expires_str": expiresIn.String(),
+		"exists":      exists,
+	})
 }
 
 func DeleteView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
+	dbKey := utils.UncheckedCounterKey(c)
+	if dbKey == "" {
 		return
 	}
-	dbKey := utils.CreateKey(c, namespace, key, true)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-	// Single variadic DEL = 1 RTT instead of 2.
-	Client.Del(context.Background(), dbKey, utils.CreateAdminKey(dbKey))
+	Client.Del(ctx, dbKey, utils.AdminKey(dbKey))
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Deleted key: " + dbKey})
-	utils.CloseStream(dbKey)
+	utils.ValueEventServer.Close(dbKey)
 }
 
 func SetView(c *gin.Context) {
-	updatedValueRaw, _ := c.GetQuery("value")
-	if updatedValueRaw == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value is required, please provide a number in the fmt of ?value=NEW_VALUE"})
-		return
-
-	}
-	updatedValue, err := strconv.Atoi(updatedValueRaw)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value must be a number"})
-		return
-	}
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-
-	// Get data from Redis
-	val, err := Client.SetXX(context.Background(), dbKey, updatedValue, utils.BaseTTLPeriod).Result()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to set data. Try again later."})
-		return
-	}
-	if val == false {
-		c.JSON(http.StatusConflict, gin.H{"error": "Key does not exist, please use a different key."})
-	} else {
-		go utils.SetStream(dbKey, updatedValue)
-		c.JSON(http.StatusOK, gin.H{"value": updatedValue})
+	if value, ok := valueParam(c, "value must be a number"); ok {
+		set(c, value)
 	}
 }
 
 func ResetView(c *gin.Context) {
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
-		return
-	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
+	set(c, 0)
+}
 
-	// Get data from Redis
-	val, err := Client.SetXX(context.Background(), dbKey, 0, utils.BaseTTLPeriod).Result()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to set data. Try again later."})
+func set(c *gin.Context, value int) {
+	dbKey := utils.CounterKey(c)
+	if dbKey == "" {
 		return
 	}
-	if val == false {
-		c.JSON(http.StatusConflict, gin.H{"error": "Key does not exist, please use a different key."})
-	} else {
-		c.JSON(http.StatusOK, gin.H{"value": 0})
-		go utils.SetStream(dbKey, 0)
+	exists, err := Client.SetXX(ctx, dbKey, value, utils.BaseTTLPeriod).Result()
+	if err != nil {
+		utils.Fail(c, http.StatusInternalServerError, "Failed to set data. Try again later.")
+		return
 	}
+	if !exists {
+		utils.Fail(c, http.StatusConflict, "Key does not exist, please use a different key.")
+		return
+	}
+	utils.ValueEventServer.Send(dbKey, value)
+	c.JSON(http.StatusOK, gin.H{"value": value})
 }
 
 func UpdateByView(c *gin.Context) {
-	updatedValueRaw, _ := c.GetQuery("value")
-	if updatedValueRaw == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value is required, please provide a number in the fmt of ?value=NEW_VALUE"})
-		return
-
-	}
-	incrByValue, err := strconv.Atoi(updatedValueRaw)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value must be a number, this means no floats."})
+	change, ok := valueParam(c, "value must be a number, this means no floats.")
+	if !ok {
 		return
 	}
-	if incrByValue == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "changing value by 0 does nothing, please provide a non-zero value in the fmt of ?value=NEW_VALUE"})
+	if change == 0 {
+		utils.Fail(c, http.StatusBadRequest, "changing value by 0 does nothing, please provide a non-zero value in the fmt of ?value=NEW_VALUE")
 		return
 	}
-	namespace, key := utils.GetNamespaceKey(c)
-	if namespace == "" || key == "" {
+	dbKey := utils.CounterKey(c)
+	if dbKey == "" {
 		return
 	}
-	dbKey := utils.CreateKey(c, namespace, key, false)
-	if dbKey == "" { // error is handled in CreateKey
-		return
-	}
-
-	// One round trip, race-free: atomic exists-check + INCRBY.
-	val, err := utils.IncrByIfExists.Run(context.Background(), Client, []string{dbKey}, incrByValue).Int64()
+	value, err := utils.IncrByIfExists.Run(ctx, Client, []string{dbKey}, change).Int()
 	if errors.Is(err, redis.Nil) {
-		c.JSON(http.StatusConflict, gin.H{"error": "Key does not exist, please first create it using /create."})
+		utils.Fail(c, http.StatusConflict, "Key does not exist, please first create it using /create.")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to set data. Try again later."})
+		utils.Fail(c, http.StatusInternalServerError, "Failed to set data. Try again later.")
 		return
 	}
+	utils.ValueEventServer.Send(dbKey, value)
+	c.JSON(http.StatusOK, gin.H{"value": value})
+}
 
-	c.JSON(http.StatusOK, gin.H{"value": val})
-	go utils.SetStream(dbKey, int(val))
+// valueParam returns ?value= as a number. If it isn't one, it answers the
+// request itself and returns false.
+func valueParam(c *gin.Context, notANumber string) (int, bool) {
+	raw := c.Query("value")
+	if raw == "" {
+		utils.Fail(c, http.StatusBadRequest, "value is required, please provide a number in the fmt of ?value=NEW_VALUE")
+		return 0, false
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		utils.Fail(c, http.StatusBadRequest, notANumber)
+		return 0, false
+	}
+	return value, true
 }
 
 func StatsView(c *gin.Context) {
-	// get average ttl using INFO
-
-	ctx := context.Background()
-
-	// INFO + 4 stats GETs in one pipelined RTT instead of 5 sequential ones.
 	pipe := Client.Pipeline()
-	infoCmd := pipe.Info(ctx)
-	totalCmd := pipe.Get(ctx, "stats:Total")
-	hitsCmd := pipe.Get(ctx, "stats:hit")
-	getsCmd := pipe.Get(ctx, "stats:get")
-	createCmd := pipe.Get(ctx, "stats:create")
+	info := pipe.Info(ctx)
+	total := pipe.Get(ctx, "stats:Total")
+	hits := pipe.Get(ctx, "stats:hit")
+	gets := pipe.Get(ctx, "stats:get")
+	creates := pipe.Get(ctx, "stats:create")
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get stats. Try again later."})
-		return
-	}
-	infoStr, err := infoCmd.Result()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get stats. Try again later."})
+		utils.Fail(c, http.StatusInternalServerError, "Failed to get stats. Try again later.")
 		return
 	}
 
-	infoDict := make(map[string]map[string]string)
-	sections := strings.Split(infoStr, "\r\n\r\n")
-
-	for _, section := range sections {
-		lines := strings.Split(section, "\r\n")
-		if len(lines) == 0 || len(lines[0]) < 2 {
-			continue
-		}
-		sectionName := lines[0][2:] // Remove "# " prefix
-
-		infoDict[sectionName] = make(map[string]string)
-		for _, line := range lines[1:] {
-			parts := strings.Split(line, ":")
-			if len(parts) == 2 {
-				key := strings.TrimSpace(parts[0])
-				value := strings.TrimSpace(parts[1])
-				infoDict[sectionName][key] = value
-			}
-		}
+	// A count that was never saved is missing, and reads as 0.
+	count := func(cmd *redis.StringCmd) int {
+		n, _ := cmd.Int()
+		return n
 	}
-
-	// redis.Nil on these counters just means "never been incremented yet" → 0.
-	total, _ := strconv.Atoi(totalCmd.Val())
-	hits, _ := strconv.Atoi(hitsCmd.Val())
-	gets, _ := strconv.Atoi(getsCmd.Val())
-	create, _ := strconv.Atoi(createCmd.Val())
-
-	totalKeys := create + (hits / 60) // 60 hits per key (average taken from the first 6m requests) ~ Json
-
 	c.JSON(http.StatusOK, gin.H{
 		"version":                     Version,
 		"uptime":                      time.Since(StartTime).String(),
-		"db_uptime":                   infoDict["Server"]["uptime_in_seconds"],
-		"db_version":                  infoDict["Server"]["redis_version"],
-		"expired_keys__since_restart": infoDict["Stats"]["expired_keys"],
-		"key_misses__since_restart":   infoDict["Stats"]["keyspace_misses"],
-		"commands": map[string]int{
-			"total":  total,
-			"get":    gets,
-			"hit":    hits,
-			"create": create,
+		"db_uptime":                   infoField(info.Val(), "uptime_in_seconds"),
+		"db_version":                  infoField(info.Val(), "redis_version"),
+		"expired_keys__since_restart": infoField(info.Val(), "expired_keys"),
+		"key_misses__since_restart":   infoField(info.Val(), "keyspace_misses"),
+		"commands": gin.H{
+			"total":  count(total),
+			"get":    count(gets),
+			"hit":    count(hits),
+			"create": count(creates),
 		},
-		"total_keys": totalKeys,
+		"total_keys": count(creates) + count(hits)/60, // 60 hits per key (average taken from the first 6m requests) ~ Json
 		"shard":      Shard,
 	})
+}
+
+// infoField finds one "name:value" line in the reply to Redis's INFO.
+func infoField(info, name string) string {
+	_, rest, _ := strings.Cut(info, "\r\n"+name+":")
+	value, _, _ := strings.Cut(rest, "\r\n")
+	return value
 }

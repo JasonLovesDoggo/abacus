@@ -401,7 +401,8 @@ func TestStreamOfMissingCounterOpensAtOnce(t *testing.T) {
 }
 
 func countClientsForKey(key string) int {
-	return utils.ValueEventServer.CountClientsForKey(key)
+	_, clients := utils.ValueEventServer.Count()
+	return clients
 }
 
 func extractValueFromEvent(event string) int {
