@@ -1,0 +1,204 @@
+namespace abacus
+
+pub const ICON: u64 = 0
+pub const SVG: u64 = 1
+pub const HEALTH: u64 = 2
+pub const DOCS: u64 = 3
+pub const STATS: u64 = 4
+pub const GET: u64 = 5
+pub const GET_BADGE: u64 = 6
+pub const HIT: u64 = 7
+pub const HIT_BADGE: u64 = 8
+pub const STREAM: u64 = 9
+pub const CREATE: u64 = 10
+pub const RANDOM: u64 = 11
+pub const INFO: u64 = 12
+pub const DELETE: u64 = 13
+pub const SET: u64 = 14
+pub const RESET: u64 = 15
+pub const UPDATE: u64 = 16
+pub const UNKNOWN: u64 = 17
+
+pub const ROUTES: [str; 18] = [
+    "/favicon.ico", "/favicon.svg", "/healthcheck", "/docs", "/stats",
+    "/get/:namespace/:key", "/get/:namespace/:key/shield",
+    "/hit/:namespace/:key", "/hit/:namespace/:key/shield",
+    "/stream/:namespace/*key", "/create/:namespace/*key", "/create/",
+    "/info/:namespace/*key", "/delete/:namespace/*key", "/set/:namespace/*key",
+    "/reset/:namespace/*key", "/update/:namespace/*key", "unmatched",
+]
+
+pub struct Route {
+    id: u64 = UNKNOWN
+    ns: str = ""
+    key: str = ""
+    redirect: str = ""
+}
+
+priv fn without_slash(path: str) -> Route {
+    Route { redirect: path[0..path.len() - 1].clone() }
+}
+
+pub fn route(method: str, path: str) -> Route {
+    let get = method == "GET"
+    if get || method == "HEAD" {
+        for i in 0..5 {
+            if i >= HEALTH && !get { break }
+            let fixed = ROUTES[i]
+            if path == fixed { return Route { id: i } }
+            if path.len() == fixed.len() + 1 && path.starts_with(fixed) && path.ends_with("/") {
+                return Route { redirect: fixed.clone() }
+            }
+        }
+    }
+    if (!get && method != "POST") || !path.starts_with("/") { return Route {} }
+    if path == "/create" { return Route { redirect: "/create/" } }
+    let split = path.find_from("/", 1) ?? path.len()
+    if split == path.len() { return Route {} }
+    let action = path[1..split].clone()
+    let rest = path[split + 1..path.len()].clone()
+    let id = match action {
+        "get" if get => GET,
+        "hit" if get => HIT,
+        "create" => CREATE,
+        "stream" if get => STREAM,
+        "info" if get => INFO,
+        "delete" if !get => DELETE,
+        "set" if !get => SET,
+        "reset" if !get => RESET,
+        "update" if !get => UPDATE,
+        _ => return Route {},
+    }
+    if rest.is_empty() {
+        return if id == CREATE { Route { id: RANDOM } } else { Route {} }
+    }
+    let slash = rest.find("/") ?? rest.len()
+    if slash == rest.len() {
+        if id == GET || id == HIT { return Route {} }
+        return Route { redirect: "$path/" }
+    }
+    let ns = rest[0..slash].clone()
+    let tail = rest[slash + 1..rest.len()].clone()
+    if id != GET && id != HIT {
+        return Route { id, ns: move ns, key: std.text.trim_matches(tail, "/") }
+    }
+    if tail.is_empty() { return without_slash(path) }
+    let end = tail.find("/") ?? tail.len()
+    if end == tail.len() { return Route { id, ns: move ns, key: tail } }
+    match tail[end..tail.len()].clone() {
+        "/shield" => Route { id: id + 1, ns: move ns, key: tail[0..end].clone() },
+        "/" | "/shield/" => without_slash(path),
+        _ => Route {},
+    }
+}
+
+priv fn nibble(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let a = std.text.ascii_lower(c)
+    if a >= 'a' && a <= 'f' { a - 'a' + 10 } else { 255 }
+}
+
+pub fn decode(raw: str, plus: bool) -> Option<str> from {} {
+    if !raw.contains("%") && (!plus || !raw.contains("+")) { return .Some(raw.clone()) }
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '%' {
+            if raw.len() - i < 3 { return .None }
+            let hi = nibble(raw.byte(i + 1))
+            let lo = nibble(raw.byte(i + 2))
+            if hi > 15 || lo > 15 { return .None }
+            out.push_byte(hi * 16 + lo)
+            i += 3
+        } else {
+            out.push_byte(if plus && b == '+' { ' ' } else { b })
+            i += 1
+        }
+    }
+    .Some(std.bytes.Bytes.into_str_lossy(move out))
+}
+
+pub fn query(raw: str, name: str) -> Option<str> from {} {
+    if raw.is_empty() { return .None }
+    let start: u64 = 0
+    while start < raw.len() {
+        let end = raw.find_from("&", start) ?? raw.len()
+        let pair = raw[start..end]
+        if !pair.contains(";") {
+            let sep = pair.find("=") ?? pair.len()
+            if (decode(pair[0..sep].clone(), true) ?? "") == name {
+                if sep == pair.len() { return .Some("") }
+                if decode(pair[sep + 1..pair.len()].clone(), true) is .Some(v) { return .Some(move v) }
+            }
+        }
+        start = end + 1
+    }
+    .None
+}
+
+pub fn escaped_path(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if std.text.is_ascii_alnum(b) || "-_.~$&+,/:;=@".contains(std.text.from_scalar(b.to_u32())) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_hex(b.to_u64(), 2, .Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn validate(what: str, s: str) -> str {
+    if s.len() < 3 || s.len() > 64 {
+        return "Invalid $what: length must be between 3 and 64 characters inclusive"
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' && b != '.' {
+            return "Invalid $what: must match the pattern ^[A-Za-z0-9_\\-.]{3,64}$"
+        }
+    }
+    ""
+}
+
+pub struct Invalid { text: str }
+
+pub fn resolve(name: str, origin: str, referer: str) -> str fails { Invalid } {
+    if name != ":HOST:" && name != ":PATH:" { return name.clone() }
+    let host = name == ":HOST:"
+    let header = if host { "Origin" } else { "Referer" }
+    let s = if host { origin.clone() } else { referer.clone() }
+    if s.is_empty() { fail Invalid { text: "$header header is required if $name is used" } }
+    let invalid = "Invalid $header header format"
+    if !s.starts_with("http://") && !s.starts_with("https://") { fail Invalid { text: move invalid } }
+    for c in s.chars() {
+        if c <= 32 || c == '<' || c == '>' || c == '"' || c == '\'' || c == '\\' || c == '%' || c == '{' || c == '}' {
+            fail Invalid { text: move invalid }
+        }
+    }
+    if s.len() <= 64 { move s } else { s[0..s.floor_char_boundary(64)].clone() }
+}
+
+pub fn integer(s: str) -> Option<i64> {
+    if s.is_empty() { return .None }
+    let first: u64 = if s.starts_with("+") || s.starts_with("-") { 1 } else { 0 }
+    if first == s.len() { return .None }
+    for i in first..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return .None }
+    }
+    let start: u64 = if s.starts_with("+") { 1 } else { 0 }
+    try { .Some(std.num.parse_i64(s[start..s.len()].clone())?) } catch { _ => .None }
+}
+
+test "route precedence and decoding" {
+    assert route("GET", "/hit/foo/bar/shield").id == HIT_BADGE
+    assert route("POST", "/create").redirect == "/create/"
+    assert route("GET", "/info/aaa/bbb/").key == "bbb"
+    assert route("GET", "/").id == UNKNOWN
+    assert (query("a=%zz&a=a%20b+c", "a") ?? "") == "a b c"
+    assert integer("-9223372036854775808") == .Some(std.i64.MIN)
+    assert integer("9223372036854775808").is_none()
+}
