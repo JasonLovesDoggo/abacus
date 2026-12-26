@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,8 @@ import (
 // Generator is the main badge generator structure
 type Generator struct {
 	font        *truetype.Font
+	ascent      float64 // in font units
+	descent     float64 // in font units
 	fontSize    float64
 	dpi         float64
 	templates   map[string]*template.Template
@@ -121,8 +124,18 @@ func NewGenerator(fontPath string, fontSize float64) (*Generator, error) {
 		templates[name] = tmpl
 	}
 
+	// The font's ascent and descent are only exposed through a Face. At a scale
+	// of one font unit per 1/64 pixel, Metrics returns them unchanged.
+	metrics := truetype.NewFace(ttfFont, &truetype.Options{
+		Size:              float64(ttfFont.FUnitsPerEm()) / 64,
+		DPI:               72,
+		GlyphCacheEntries: 1,
+	}).Metrics()
+
 	return &Generator{
 		font:        ttfFont,
+		ascent:      float64(metrics.Ascent),
+		descent:     float64(metrics.Descent),
 		fontSize:    fontSize,
 		dpi:         72,
 		templates:   templates,
@@ -147,32 +160,33 @@ func determineFontFamily(fontPath string) string {
 	return baseName + ",DejaVu Sans,Verdana,Geneva,sans-serif"
 }
 
-// calculateTextDimensions calculates the width and height of the given text
+// calculateTextDimensions calculates the width and height of the given text.
+// It gives the same result as a truetype.Face without creating one: NewFace
+// allocates bitmaps for 512 glyphs, which grow with the square of the font size
+// and can exhaust memory.
 func (g *Generator) calculateTextDimensions(text string) textDimensions {
-	opts := truetype.Options{
-		Size:    g.fontSize,
-		DPI:     g.dpi,
-		Hinting: font.HintingFull,
+	size := g.fontSize
+	if !(size > 0) { // NaN; truetype falls back to 12pt
+		size = 12
 	}
+	scale := fixed.Int26_6(0.5 + (size * g.dpi * 64 / 72))
 
-	face := truetype.NewFace(g.font, &opts)
-
+	var glyph truetype.GlyphBuf
 	var width fixed.Int26_6
 	for _, r := range text {
-		adv, ok := face.GlyphAdvance(r)
-		if !ok {
-			adv, _ = face.GlyphAdvance('?')
+		if glyph.Load(g.font, scale, g.font.Index(r), font.HintingFull) == nil ||
+			glyph.Load(g.font, scale, g.font.Index('?'), font.HintingFull) == nil {
+			width += glyph.AdvanceWidth
 		}
-		width += adv
 	}
 
 	// Convert from fixed point to float64
 	widthFloat := float64(width) / 64.0
 
 	// Calculate height based on font metrics
-	metrics := face.Metrics()
-	ascentFloat := float64(metrics.Ascent) / 64.0
-	descentFloat := float64(metrics.Descent) / 64.0
+	unitsPerEm := float64(g.font.FUnitsPerEm())
+	ascentFloat := float64(fixed.Int26_6(math.Ceil(float64(scale)*g.ascent/unitsPerEm))) / 64.0
+	descentFloat := float64(fixed.Int26_6(math.Ceil(float64(scale)*g.descent/unitsPerEm))) / 64.0
 	heightFloat := ascentFloat + descentFloat
 
 	return textDimensions{
