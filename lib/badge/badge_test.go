@@ -38,13 +38,13 @@ func TestBadgeGeneration(t *testing.T) {
 
 	for _, fontSize := range fontSizes {
 		t.Run("TestFontSize"+string(rune(fontSize)), func(t *testing.T) {
-			generator, err := NewGenerator(fontPath, fontSize)
+			generator, err := NewGenerator(fontPath)
 			if err != nil {
-				t.Fatalf("Failed to create generator with font size %f: %v", fontSize, err)
+				t.Fatalf("Failed to create generator: %v", err)
 			}
 
 			// Test regular badge
-			svg, err := generator.GenerateFlat("test", "123", "#007ec6", "#fff")
+			svg, err := generator.Generate(Params{LeftText: "test", RightText: "123", Color: "#007ec6", TextColor: "#fff", FontSize: fontSize}, "flat")
 			if err != nil {
 				t.Errorf("Failed to generate flat badge with font size %f: %v", fontSize, err)
 			}
@@ -138,7 +138,7 @@ func TestInvalidColorGeneration(t *testing.T) {
 		t.Skip("Test font not found, skipping test")
 	}
 
-	generator, err := NewGenerator(fontPath, 11)
+	generator, err := NewGenerator(fontPath)
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestTemplateRendering(t *testing.T) {
 		t.Skip("Test font not found, skipping test")
 	}
 
-	generator, err := NewGenerator(fontPath, 11)
+	generator, err := NewGenerator(fontPath)
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestSimpleStyles(t *testing.T) {
 		t.Skip("Test font not found, skipping test")
 	}
 
-	generator, err := NewGenerator(fontPath, 11)
+	generator, err := NewGenerator(fontPath)
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
@@ -320,37 +320,6 @@ func TestSimpleStyles(t *testing.T) {
 			})
 		}
 	}
-
-	// Test the helper functions directly
-	t.Run("GenerateSimpleFunctions", func(t *testing.T) {
-		// Test each simple badge generation function
-		text := "TestText"
-		color := "#ff5500"
-
-		flatSimple, err := generator.GenerateFlatSimple(text, color, color)
-		if err != nil {
-			t.Errorf("GenerateFlatSimple returned error: %v", err)
-		}
-		if len(flatSimple) == 0 {
-			t.Error("GenerateFlatSimple returned empty SVG")
-		}
-
-		flatSquareSimple, err := generator.GenerateFlatSquareSimple(text, color, color)
-		if err != nil {
-			t.Errorf("GenerateFlatSquareSimple returned error: %v", err)
-		}
-		if len(flatSquareSimple) == 0 {
-			t.Error("GenerateFlatSquareSimple returned empty SVG")
-		}
-
-		plasticSimple, err := generator.GeneratePlasticSimple(text, color, color)
-		if err != nil {
-			t.Errorf("GeneratePlasticSimple returned error: %v", err)
-		}
-		if len(plasticSimple) == 0 {
-			t.Error("GeneratePlasticSimple returned empty SVG")
-		}
-	})
 }
 
 func TestTextColorSupport(t *testing.T) {
@@ -363,7 +332,7 @@ func TestTextColorSupport(t *testing.T) {
 		t.Skip("Test font not found, skipping test")
 	}
 
-	generator, err := NewGenerator(fontPath, 11)
+	generator, err := NewGenerator(fontPath)
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
@@ -382,7 +351,7 @@ func TestTextColorSupport(t *testing.T) {
 	for _, colors := range testColors {
 		t.Run("TextColor_"+colors.textColor+"_on_"+colors.bgColor, func(t *testing.T) {
 			// Test with regular badge
-			svg, err := generator.GenerateFlat("test", "123", colors.bgColor, colors.textColor)
+			svg, err := generator.Generate(Params{LeftText: "test", RightText: "123", Color: colors.bgColor, TextColor: colors.textColor}, "flat")
 			if err != nil {
 				t.Errorf("Failed to generate badge with text color %s: %v", colors.textColor, err)
 			}
@@ -403,7 +372,7 @@ func TestTextColorSupport(t *testing.T) {
 			}
 
 			// Also test simple style
-			svgSimple, err := generator.GenerateFlatSimple("123", colors.bgColor, colors.textColor)
+			svgSimple, err := generator.Generate(Params{RightText: "123", Color: colors.bgColor, TextColor: colors.textColor}, "flat-simple")
 			if err != nil {
 				t.Errorf("Failed to generate simple badge with text color %s: %v", colors.textColor, err)
 			}
@@ -426,13 +395,13 @@ func TestColorErrorMessages(t *testing.T) {
 		t.Skip("Test font not found, skipping test")
 	}
 
-	generator, err := NewGenerator(fontPath, 11)
+	generator, err := NewGenerator(fontPath)
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
 
 	// Test with invalid background color
-	_, err = generator.GenerateFlat("test", "123", "xyz", "fff")
+	_, err = generator.Generate(Params{LeftText: "test", RightText: "123", Color: "xyz", TextColor: "fff"}, "flat")
 	if err == nil {
 		t.Error("Expected error for invalid background color but got none")
 	} else {
@@ -443,7 +412,7 @@ func TestColorErrorMessages(t *testing.T) {
 	}
 
 	// Test with invalid text color
-	_, err = generator.GenerateFlat("test", "123", "007ec6", "xyz")
+	_, err = generator.Generate(Params{LeftText: "test", RightText: "123", Color: "007ec6", TextColor: "xyz"}, "flat")
 	if err == nil {
 		t.Error("Expected error for invalid text color but got none")
 	} else {
@@ -460,7 +429,7 @@ func TestGenerateEscapesBadgeText(t *testing.T) {
 		t.Fatalf("Failed to get working directory: %v", err)
 	}
 
-	generator, err := NewGenerator(filepath.Join(wd, "testdata", "Verdana.ttf"), 11)
+	generator, err := NewGenerator(filepath.Join(wd, "testdata", "Verdana.ttf"))
 	if err != nil {
 		t.Fatalf("Failed to create generator: %v", err)
 	}
@@ -550,44 +519,36 @@ func svgTextValues(t *testing.T, svg []byte) map[string]bool {
 	}
 }
 
-// faceTextDimensions measures text with a truetype.Face, as
-// calculateTextDimensions used to.
-func faceTextDimensions(g *Generator, text string) textDimensions {
-	face := truetype.NewFace(g.font, &truetype.Options{Size: g.fontSize, DPI: g.dpi, Hinting: font.HintingFull})
-	var width fixed.Int26_6
+// faceMetrics measures text with a truetype.Face.
+func faceMetrics(g *Generator, size float64, text string) (width, ascent, descent float64) {
+	face := truetype.NewFace(g.font, &truetype.Options{Size: size, DPI: dpi, Hinting: font.HintingFull})
+	var sum fixed.Int26_6
 	for _, r := range text {
 		adv, ok := face.GlyphAdvance(r)
 		if !ok {
 			adv, _ = face.GlyphAdvance('?')
 		}
-		width += adv
+		sum += adv
 	}
-	ascent := float64(face.Metrics().Ascent) / 64
-	descent := float64(face.Metrics().Descent) / 64
-	return textDimensions{Width: float64(width) / 64, Height: ascent + descent, Ascent: ascent, Descent: descent}
+	m := face.Metrics()
+	return float64(sum) / 64, float64(m.Ascent) / 64, float64(m.Descent) / 64
 }
 
-func TestTextDimensionsMatchFace(t *testing.T) {
-	fonts, err := filepath.Glob("../../assets/fonts/*.ttf")
-	if err != nil || len(fonts) == 0 {
-		t.Fatalf("no fonts found: %v", err)
-	}
+func TestTextMetricsMatchFace(t *testing.T) {
 	var ascii strings.Builder
 	for r := ' '; r <= '~'; r++ {
 		ascii.WriteRune(r)
 	}
 	texts := []string{"", "counter", "1234567", ascii.String(), "žluťoučký Привет 訪問 👋 e\u0301", "bad\xff\xc3utf8\x00"}
 
-	for _, path := range fonts {
+	for name, g := range shippedFonts(t) {
 		// Below 8pt freetype's hinter panics on some glyphs of some fonts.
 		for _, size := range []float64{8, 9.5, 10, 11, 12, 13.37, 14, 16, 20, 24, 30, 48, 72, math.NaN()} {
-			g, err := NewGenerator(path, size)
-			if err != nil {
-				t.Fatal(err)
-			}
 			for _, text := range texts {
-				if got, want := g.calculateTextDimensions(text), faceTextDimensions(g, text); got != want {
-					t.Errorf("%s at %vpt, %q: got %+v, want %+v", filepath.Base(path), size, text, got, want)
+				m := g.metricsFor(size)
+				width, ascent, descent := faceMetrics(g, size, text)
+				if got := g.textWidth(m, text); got != width || m.ascent != ascent || m.descent != descent {
+					t.Errorf("%s at %vpt, %q: got %v %v %v, want %v %v %v", name, size, text, got, m.ascent, m.descent, width, ascent, descent)
 				}
 			}
 		}
@@ -597,13 +558,13 @@ func TestTextDimensionsMatchFace(t *testing.T) {
 func TestLargeFontSizeAllocation(t *testing.T) {
 	// Measuring with a Face allocates over 200 MB here, and runs out of memory
 	// at larger sizes.
-	g, err := NewGenerator("../../assets/fonts/Verdana.ttf", 300)
+	g, err := NewGenerator("../../assets/fonts/Verdana.ttf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err = g.GenerateFlat("counter", "1234567", "007ec6", "fff")
+	_, err = g.Generate(Params{LeftText: "counter", RightText: "1234567", Color: "007ec6", FontSize: 300}, "flat")
 	runtime.ReadMemStats(&after)
 	if err != nil {
 		t.Fatal(err)
