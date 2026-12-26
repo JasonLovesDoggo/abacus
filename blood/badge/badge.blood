@@ -1,0 +1,40 @@
+namespace badge
+
+/// Missing fields get route defaults. raw_text, when supplied, overrides text.
+pub struct Params {
+    pub bgcolor: Option<str> = .None
+    pub textcolor: Option<str> = .None
+    pub text: Option<str> = .None
+    pub raw_text: Option<Vec<u8>> = .None
+    pub style: Option<str> = .None
+    pub fontsize: Option<str> = .None
+    pub font: Option<str> = .None
+}
+
+pub struct Error {
+    pub text: str
+}
+
+pub struct Badges {
+    priv fonts: Vec<Vec<u8>>
+}
+
+/// Supply the ten TTF files in ASCII filename order, starting with Arial.ttf.
+pub fn Badges.new(move fonts: Vec<Vec<u8>>) -> Badges fails { Error } {
+    if fonts.len() != 10 { fail Error { text: "expected ten fonts" } }
+    Badges { fonts: move fonts }
+}
+
+/// Reuse an output buffer. It is cleared before rendering.
+pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: std.bytes.Bytes) fails { Error } {
+    out.clear()
+    if b.fonts.is_empty() { fail Error { text: "missing fonts" } }
+    out.push_str(params.text ?? "counter")
+    out.push_i64(count)
+}
+
+pub fn Badges.render(mut b: Badges, params: Params, count: i64) -> std.bytes.Bytes fails { Error } {
+    let out = std.bytes.Bytes.with_capacity(1600)
+    b.render_into(params, count, mut out)?
+    out
+}
