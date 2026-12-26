@@ -24,9 +24,9 @@ type sizeMetrics struct {
 	ascent  float64
 	descent float64
 
-	// advances holds the width of each ASCII character plus one, or zero if it
-	// is not known yet. Widths are filled in as they are needed because freetype
-	// panics on some characters at small sizes, and the others must still work.
+	// advances holds the width of each ASCII character, or zero if it is not
+	// known yet. Widths are filled in as they are needed because freetype panics
+	// on some characters at small sizes, and the others must still work.
 	advances [utf8.RuneSelf]atomic.Int32
 }
 
@@ -75,7 +75,7 @@ func (g *Generator) textWidth(m *sizeMetrics, text string) float64 {
 	for _, r := range text {
 		if r < utf8.RuneSelf {
 			if cached := m.advances[r].Load(); cached != 0 {
-				width += fixed.Int26_6(cached - 1)
+				width += fixed.Int26_6(cached)
 				continue
 			}
 		}
@@ -93,7 +93,7 @@ func (g *Generator) textWidth(m *sizeMetrics, text string) float64 {
 		}
 		width += glyph.AdvanceWidth
 		if cacheable && r < utf8.RuneSelf {
-			m.advances[r].Store(int32(glyph.AdvanceWidth) + 1)
+			m.advances[r].Store(int32(glyph.AdvanceWidth))
 		}
 	}
 	return float64(width) / 64
