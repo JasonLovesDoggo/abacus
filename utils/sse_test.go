@@ -21,3 +21,16 @@ func TestCloseStreamDuringUpdates(t *testing.T) {
 		CloseStream(key)
 	}
 }
+
+func TestStreamsOpenedDuringShutdownEnd(t *testing.T) {
+	t.Cleanup(func() { ValueEventServer.closed = false })
+	before := ValueEventServer.Subscribe("K:shutdown:key")
+	CloseAllStreams()
+	late := ValueEventServer.Subscribe("K:shutdown:key")
+	for _, client := range []chan int{before, late} {
+		if _, open := <-client; open {
+			t.Fatal("got a value from a stream that should have ended")
+		}
+	}
+	ValueEventServer.Unsubscribe("K:shutdown:key", late) // must not close it twice
+}

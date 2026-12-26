@@ -2,6 +2,8 @@ package utils
 
 import (
 	"log"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -9,6 +11,7 @@ type ValueEvent struct {
 	Message      chan KeyValue
 	TotalClients map[string]map[chan int]bool
 	Mu           sync.RWMutex
+	closed       bool // no more streams, the server is stopping
 }
 
 type KeyValue struct {
@@ -33,6 +36,10 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 	client := make(chan int, 100)
 	v.Mu.Lock()
 	defer v.Mu.Unlock()
+	if v.closed {
+		close(client)
+		return client
+	}
 	if v.TotalClients[key] == nil {
 		v.TotalClients[key] = make(map[chan int]bool)
 	}
@@ -103,6 +110,17 @@ func SetStream(dbKey string, newValue int) {
 	default:
 		SSEMessageDrops.Add(1)
 		log.Printf("Warning: Message channel full, update for key %s dropped", dbKey)
+	}
+}
+
+// CloseAllStreams ends every open stream, and any opened later. For shutdown.
+func CloseAllStreams() {
+	ValueEventServer.Mu.Lock()
+	ValueEventServer.closed = true
+	keys := slices.Collect(maps.Keys(ValueEventServer.TotalClients))
+	ValueEventServer.Mu.Unlock()
+	for _, key := range keys {
+		CloseStream(key)
 	}
 }
 
