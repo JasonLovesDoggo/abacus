@@ -804,12 +804,12 @@ GET /stats/
             });
         }
 
+        updateDomain("mysite.com");
+        document.getElementById('domain').addEventListener('input', function (e) {
+            e.target.value = e.target.value.replace('https://', '').replace('http://', '').replace(/[^A-Za-z0-9_\-.]/g, '');
+            updateDomain(e.target.value);
+        });
         document.addEventListener('DOMContentLoaded', function () {
-            updateDomain("mysite.com");
-            document.getElementById('domain').addEventListener('input', function (e) {
-                e.target.value = e.target.value.replace('https://', '').replace('http://', '').replace(/[^A-Za-z0-9_\-.]/g, '');
-                updateDomain(e.target.value);
-            });
             document.querySelectorAll('div.highlight').forEach(function (block) {
                 hljs.highlightBlock(block);
             });
