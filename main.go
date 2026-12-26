@@ -35,11 +35,10 @@ const (
 )
 
 var (
-	Client          *redis.Client
-	RateLimitClient *redis.Client
-	DbNum           = 0 // 0-16
-	StartTime       time.Time
-	Shard           string
+	Client    *redis.Client
+	DbNum     = 0 // 0-16
+	StartTime time.Time
+	Shard     string
 )
 
 const is32Bit = uint64(^uintptr(0)) != ^uint64(0)
@@ -106,7 +105,6 @@ func init() {
 		}
 	}
 	Client = redis.NewClient(poolOpts(DbNum))
-	RateLimitClient = redis.NewClient(poolOpts(DbNum + 1))
 }
 
 func setupMockRedis() {
@@ -120,9 +118,6 @@ func setupMockRedis() {
 
 	// Connect clients to miniredis
 	Client = redis.NewClient(&redis.Options{
-		Addr: mr.Addr(),
-	})
-	RateLimitClient = redis.NewClient(&redis.Options{
 		Addr: mr.Addr(),
 	})
 }
@@ -250,7 +245,7 @@ func CreateRouter() *gin.Engine {
 	route := r.Group("")
 	route.Use(middleware.Stats())
 	if os.Getenv("RATE_LIMIT_ENABLED") == "true" {
-		route.Use(middleware.RateLimit(RateLimitClient))
+		route.Use(middleware.RateLimit())
 		log.Println("Rate limiting enabled")
 	}
 	// Define routes
@@ -320,9 +315,6 @@ func main() {
 	if Client != nil {
 		Client.AddHook(utils.RedisTimingHook{Pool: "main"})
 	}
-	if RateLimitClient != nil {
-		RateLimitClient.AddHook(utils.RedisTimingHook{Pool: "ratelimit"})
-	}
 	// In-process micro-cache for /get. TTL of 250ms bounds staleness to a
 	// quarter second — invisible for counter semantics — while collapsing
 	// the hot-key concurrent reads into one Redis call. TTL<=0 disables.
@@ -339,7 +331,7 @@ func main() {
 	utils.InitGetCache(getCacheTTL, getCacheMax)
 	log.Printf("GetCache: ttl=%s max=%d enabled=%t", getCacheTTL, getCacheMax, utils.GetCacheV.Enabled())
 
-	utils.InitPrometheus(ctx, getEnv("METRICS_ADDR", ":9091"), Client, RateLimitClient)
+	utils.InitPrometheus(ctx, getEnv("METRICS_ADDR", ":9091"), Client)
 	startPprofServer(ctx)
 
 	r := CreateRouter()
@@ -388,11 +380,6 @@ func main() {
 	if Client != nil {
 		if err := Client.Close(); err != nil {
 			log.Printf("Error closing Redis client: %v", err)
-		}
-	}
-	if RateLimitClient != nil {
-		if err := RateLimitClient.Close(); err != nil {
-			log.Printf("Error closing Redis rate limit client: %v", err)
 		}
 	}
 	log.Println("Server exiting")
