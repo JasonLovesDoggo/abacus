@@ -24,9 +24,9 @@ func TestStatsCountEveryRequestOnce(t *testing.T) {
 			sm.RecordStat("get")
 		})
 	}
-	server.SetError("down") // counts have to survive this
+	server.Close() // counts have to survive this
 	sm.Save()
-	server.SetError("")
+	require.NoError(t, server.Restart())
 	requests.Wait()
 	sm.Save()
 	sm.Save()
