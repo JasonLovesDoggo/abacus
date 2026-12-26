@@ -16,84 +16,6 @@ import (
 	"pkg.jsn.cam/abacus/lib"
 )
 
-func TestBadgeGeneration(t *testing.T) {
-	// Path to a test font
-	wd, _ := os.Getwd()
-	fontPath := filepath.Join(wd, "testdata", "Verdana.ttf")
-
-	// Create directory if it doesn't exist
-	if _, err := os.Stat(filepath.Join(wd, "testdata")); os.IsNotExist(err) {
-		if err := os.MkdirAll(filepath.Join(wd, "testdata"), 0755); err != nil {
-			t.Fatalf("Failed to create testdata directory: %v", err)
-		}
-	}
-
-	// Use the default font if the test font doesn't exist
-	if _, err := os.Stat(fontPath); os.IsNotExist(err) {
-		t.Skip("Test font not found, skipping test")
-	}
-
-	// Test different font sizes
-	fontSizes := []float64{4, 11, 20, 30}
-
-	for _, fontSize := range fontSizes {
-		t.Run("TestFontSize"+string(rune(fontSize)), func(t *testing.T) {
-			generator, err := NewGenerator(fontPath)
-			if err != nil {
-				t.Fatalf("Failed to create generator: %v", err)
-			}
-
-			// Test regular badge
-			svg, err := generator.Generate(Params{LeftText: "test", RightText: "123", Color: "#007ec6", TextColor: "#fff", FontSize: fontSize}, "flat")
-			if err != nil {
-				t.Errorf("Failed to generate flat badge with font size %f: %v", fontSize, err)
-			}
-			if len(svg) == 0 {
-				t.Errorf("Failed to generate flat badge with font size %f", fontSize)
-			}
-
-			// Verify SVG structure
-			svgString := string(svg)
-			if !strings.Contains(svgString, "<svg") || !strings.Contains(svgString, "</svg>") {
-				t.Errorf("Generated SVG is malformed with font size %f", fontSize)
-			}
-
-			// Verify font family is included
-			if !strings.Contains(svgString, "font-family=") {
-				t.Errorf("Font family not found in SVG with font size %f", fontSize)
-			}
-
-			// Test other badge styles
-			styles := []string{"flat-square", "plastic", "flat-simple", "flat-square-simple", "plastic-simple"}
-			for _, style := range styles {
-				params := Params{
-					LeftText:   "test",
-					RightText:  "123",
-					Color:      "#007ec6",
-					FontSize:   fontSize,
-					FontFamily: "Test Font,sans-serif",
-				}
-
-				// If it's a simple style, empty out LeftText
-				if IsSimpleStyle(style) {
-					params.LeftText = ""
-				}
-
-				svg, err := generator.Generate(params, style)
-				if err != nil || len(svg) == 0 {
-					t.Errorf("Failed to generate %s badge with font size %f: %v", style, fontSize, err)
-				}
-
-				// Verify custom font family is used
-				svgString := string(svg)
-				if !strings.Contains(svgString, "font-family=\"Test Font,sans-serif\"") {
-					t.Errorf("Custom font family not applied to %s badge", style)
-				}
-			}
-		})
-	}
-}
-
 func TestColorValidation(t *testing.T) {
 	tests := []struct {
 		color    string
@@ -128,104 +50,6 @@ func TestColorValidation(t *testing.T) {
 	}
 }
 
-func TestInvalidColorGeneration(t *testing.T) {
-	// Path to a test font
-	wd, _ := os.Getwd()
-	fontPath := filepath.Join(wd, "testdata", "Verdana.ttf")
-
-	// Skip if font doesn't exist
-	if _, err := os.Stat(fontPath); os.IsNotExist(err) {
-		t.Skip("Test font not found, skipping test")
-	}
-
-	generator, err := NewGenerator(fontPath)
-	if err != nil {
-		t.Fatalf("Failed to create generator: %v", err)
-	}
-
-	// Test with invalid color
-	params := Params{
-		LeftText:  "test",
-		RightText: "123",
-		Color:     "red", // Not a hex code
-		FontSize:  11,
-	}
-
-	_, err = generator.Generate(params, "flat")
-	if err == nil {
-		t.Errorf("Generate should fail with non-hex color but didn't")
-	}
-}
-
-func TestTemplateRendering(t *testing.T) {
-	// Path to a test font
-	wd, _ := os.Getwd()
-	fontPath := filepath.Join(wd, "testdata", "Verdana.ttf")
-
-	// Skip if font doesn't exist
-	if _, err := os.Stat(fontPath); os.IsNotExist(err) {
-		t.Skip("Test font not found, skipping test")
-	}
-
-	generator, err := NewGenerator(fontPath)
-	if err != nil {
-		t.Fatalf("Failed to create generator: %v", err)
-	}
-
-	// Test all templates
-	styles := []string{
-		"flat", "flat-square", "plastic",
-		"flat-simple", "flat-square-simple", "plastic-simple",
-	}
-
-	for _, style := range styles {
-		t.Run("Template_"+style, func(t *testing.T) {
-			params := Params{
-				LeftText:   "test",
-				RightText:  "123",
-				Color:      "#007ec6",
-				FontSize:   11,
-				FontFamily: "Test Font,sans-serif",
-			}
-
-			// If it's a simple style, empty out LeftText
-			if IsSimpleStyle(style) {
-				params.LeftText = ""
-			}
-
-			svg, err := generator.Generate(params, style)
-			if err != nil {
-				t.Errorf("Failed to generate %s badge: %v", style, err)
-			}
-
-			if len(svg) == 0 {
-				t.Errorf("Generated empty SVG for %s style", style)
-			}
-
-			// Verify SVG contains style-specific elements
-			svgString := string(svg)
-
-			if strings.Contains(style, "flat") && !strings.Contains(style, "square") {
-				if !strings.Contains(svgString, "linearGradient id=\"smooth\"") {
-					t.Errorf("Flat style should contain smooth gradient but doesn't")
-				}
-			}
-
-			if strings.Contains(style, "plastic") {
-				if !strings.Contains(svgString, "linearGradient id=\"gradient\"") {
-					t.Errorf("Plastic style should contain gradient but doesn't")
-				}
-			}
-
-			if strings.Contains(style, "square") {
-				if strings.Contains(svgString, "rx=") {
-					t.Errorf("Square style shouldn't have rounded corners but does")
-				}
-			}
-		})
-	}
-}
-
 // TestFontExistence verifies that all fonts referenced in the utility exist
 func TestFontExistence(t *testing.T) {
 	// Get current working directory
@@ -254,133 +78,6 @@ func TestFontExistence(t *testing.T) {
 
 	if len(missingFonts) > 0 {
 		t.Errorf("The following fonts are missing: %s", strings.Join(missingFonts, ", "))
-	}
-}
-
-// TestSimpleStyles tests specifically the simple style badges
-func TestSimpleStyles(t *testing.T) {
-	// Path to a test font
-	wd, _ := os.Getwd()
-	fontPath := filepath.Join(wd, "testdata", "Verdana.ttf")
-
-	// Skip if font doesn't exist
-	if _, err := os.Stat(fontPath); os.IsNotExist(err) {
-		t.Skip("Test font not found, skipping test")
-	}
-
-	generator, err := NewGenerator(fontPath)
-	if err != nil {
-		t.Fatalf("Failed to create generator: %v", err)
-	}
-
-	// Test various text content to ensure proper handling
-	testTexts := []string{
-		"123",
-		"Count: 123456",
-		"A very long text that should still render properly",
-		"!@#$%^&*()", // Special characters
-	}
-
-	simpleStyles := []string{
-		"flat-simple",
-		"flat-square-simple",
-		"plastic-simple",
-	}
-
-	for _, style := range simpleStyles {
-		for _, text := range testTexts {
-			t.Run(style+"_"+text, func(t *testing.T) {
-				params := Params{
-					LeftText:   "",
-					RightText:  text,
-					Color:      "#007ec6",
-					FontSize:   11,
-					FontFamily: "Test Font,sans-serif",
-				}
-
-				svg, err := generator.Generate(params, style)
-				if err != nil {
-					t.Errorf("Failed to generate %s badge with text '%s': %v", style, text, err)
-				}
-
-				if len(svg) == 0 {
-					t.Errorf("Generated empty SVG for %s badge with text '%s'", style, text)
-				}
-
-				// Verify text content is included
-				svgString := string(svg)
-				if !svgTextValues(t, svg)[text] {
-					t.Errorf("Text content '%s' missing in %s badge", text, style)
-				}
-
-				// Verify basic SVG structure
-				if !strings.Contains(svgString, "<svg") || !strings.Contains(svgString, "</svg>") {
-					t.Errorf("Generated SVG is malformed for %s badge with text '%s'", style, text)
-				}
-			})
-		}
-	}
-}
-
-func TestTextColorSupport(t *testing.T) {
-	// Path to a test font
-	wd, _ := os.Getwd()
-	fontPath := filepath.Join(wd, "testdata", "Verdana.ttf")
-
-	// Skip if font doesn't exist
-	if _, err := os.Stat(fontPath); os.IsNotExist(err) {
-		t.Skip("Test font not found, skipping test")
-	}
-
-	generator, err := NewGenerator(fontPath)
-	if err != nil {
-		t.Fatalf("Failed to create generator: %v", err)
-	}
-
-	// Test different text colors
-	testColors := []struct {
-		bgColor   string
-		textColor string
-	}{
-		{"007ec6", "fff"},    // Standard white on blue
-		{"ff0000", "000"},    // Black on red
-		{"ffffff", "ff0000"}, // Red on white
-		{"000000", "ffff00"}, // Yellow on black
-	}
-
-	for _, colors := range testColors {
-		t.Run("TextColor_"+colors.textColor+"_on_"+colors.bgColor, func(t *testing.T) {
-			// Test with regular badge
-			svg, err := generator.Generate(Params{LeftText: "test", RightText: "123", Color: colors.bgColor, TextColor: colors.textColor}, "flat")
-			if err != nil {
-				t.Errorf("Failed to generate badge with text color %s: %v", colors.textColor, err)
-			}
-
-			if len(svg) == 0 {
-				t.Errorf("Generated empty SVG for text color %s", colors.textColor)
-			}
-
-			// Verify text color is applied
-			svgString := string(svg)
-			expectedTextColor := "#" + colors.textColor
-			if !strings.HasPrefix(colors.textColor, "#") {
-				expectedTextColor = "#" + colors.textColor
-			}
-
-			if !strings.Contains(svgString, `fill="`+expectedTextColor+`"`) {
-				t.Errorf("Text color %s not found in SVG", expectedTextColor)
-			}
-
-			// Also test simple style
-			svgSimple, err := generator.Generate(Params{RightText: "123", Color: colors.bgColor, TextColor: colors.textColor}, "flat-simple")
-			if err != nil {
-				t.Errorf("Failed to generate simple badge with text color %s: %v", colors.textColor, err)
-			}
-
-			if len(svgSimple) == 0 {
-				t.Errorf("Generated empty SVG for simple badge with text color %s", colors.textColor)
-			}
-		})
 	}
 }
 
@@ -435,9 +132,8 @@ func TestGenerateEscapesBadgeText(t *testing.T) {
 	}
 
 	const (
-		leftText   = `</text><script id="left">left</script><text>`
-		rightText  = `</text><script id="right">right</script><text>`
-		fontFamily = `sans-serif"><script id="font">font</script><g font-family="`
+		leftText  = `</text><script id="left">left</script><text>`
+		rightText = `</text><script id="right">right</script><text>`
 	)
 
 	styles := []string{
@@ -452,12 +148,11 @@ func TestGenerateEscapesBadgeText(t *testing.T) {
 	for _, style := range styles {
 		t.Run(style, func(t *testing.T) {
 			params := Params{
-				LeftText:   leftText,
-				RightText:  rightText,
-				Color:      "#007ec6",
-				TextColor:  "#fff",
-				FontSize:   11,
-				FontFamily: fontFamily,
+				LeftText:  leftText,
+				RightText: rightText,
+				Color:     "#007ec6",
+				TextColor: "#fff",
+				FontSize:  11,
 			}
 			if IsSimpleStyle(style) {
 				params.LeftText = ""

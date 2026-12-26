@@ -31,12 +31,11 @@ type Generator struct {
 
 // Params contains the parameters for badge generation
 type Params struct {
-	LeftText   string
-	RightText  string
-	Color      string
-	TextColor  string  // white if empty
-	FontSize   float64 // in points, 11 if not positive
-	FontFamily string  // the family of the generator's font if empty
+	LeftText  string
+	RightText string
+	Color     string
+	TextColor string  // white if empty
+	FontSize  float64 // in points, 11 if not positive
 }
 
 // Map of known font files to their proper CSS family names
@@ -111,10 +110,6 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 	if !exists {
 		return nil, fmt.Errorf("unknown badge style: %s", style)
 	}
-	fontFamily := params.FontFamily
-	if fontFamily == "" {
-		fontFamily = g.fontFamily
-	}
 	fontSize := params.FontSize
 	if fontSize <= 0 {
 		fontSize = defaultFontSize
@@ -140,7 +135,7 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 		"RightText":   escaper.Replace(params.RightText),
 		"Color":       color,
 		"TextColor":   textColor,
-		"FontFamily":  escaper.Replace(fontFamily),
+		"FontFamily":  escaper.Replace(g.fontFamily),
 		"FontSize":    formatNumber(fontSize),
 		"LeftWidth":   formatNumber(leftWidth),
 		"RightWidth":  formatNumber(rightWidth),
