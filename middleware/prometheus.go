@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,7 +29,9 @@ import (
 //     every unusual response gin emits (304, 405, 429, 503, …) without
 //     adding alerting signal.
 //
-//   - The "method" label is bounded by HTTP itself (~9 verbs).
+//   - The "method" label is one of the standard methods or "other". A client
+//     can send any word as the method, and each new one would add ~22 series
+//     that are never freed.
 //
 // Worst-case cardinality: ~10 routes × ~5 methods × 5 status classes × 20
 // histogram buckets ≈ 5000 series. Safe.
@@ -62,9 +65,19 @@ func Prometheus() gin.HandlerFunc {
 		}
 
 		utils.Prom.HTTPRequestDur.
-			WithLabelValues(c.Request.Method, route, statusClass(c.Writer.Status())).
+			WithLabelValues(methodLabel(c.Request.Method), route, statusClass(c.Writer.Status())).
 			Observe(time.Since(start).Seconds())
 	}
+}
+
+// methodLabel returns the method if it is a standard one, or "other".
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	}
+	return "other"
 }
 
 // statusClass collapses an HTTP status code into a small bounded class label.
