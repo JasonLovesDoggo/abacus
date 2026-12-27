@@ -75,18 +75,22 @@ func TestFirstRequestsToAPathAreAllCounted(t *testing.T) {
 		sm := &StatManager{saveReq: make(chan struct{}, 1)}
 		var ready, done sync.WaitGroup
 		ready.Add(1)
+
 		for range requests {
 			done.Go(func() {
 				ready.Wait()
 				sm.RecordStat("hit", 1)
 			})
 		}
+
 		ready.Done()
 		done.Wait()
+
 		counter, _ := sm.stats.Load("hit")
 		if got := atomic.LoadInt64(counter.(*int64)); got != requests {
 			t.Fatalf("counted %d of %d requests", got, requests)
 		}
+
 		if got := sm.pathCount.Load(); got != 1 {
 			t.Fatalf("one path was counted as %d towards the limit of %d", got, maxPaths)
 		}
