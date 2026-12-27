@@ -10,14 +10,18 @@ import (
 
 func TestClientIPHeader(t *testing.T) {
 	t.Setenv("RATE_LIMIT_ENABLED", "true")
+
 	r := setupTestRouter()
 	remaining := func(headers map[string]string) string {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/healthcheck", nil)
+
 		for name, value := range headers {
 			req.Header.Set(name, value)
 		}
+
 		r.ServeHTTP(w, req)
+
 		return w.Header().Get("RateLimit-Remaining")
 	}
 
