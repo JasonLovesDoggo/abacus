@@ -560,10 +560,13 @@ func faceTextDimensions(g *Generator, text string) textDimensions {
 		if !ok {
 			adv, _ = face.GlyphAdvance('?')
 		}
+
 		width += adv
 	}
+
 	ascent := float64(face.Metrics().Ascent) / 64
 	descent := float64(face.Metrics().Descent) / 64
+
 	return textDimensions{Width: float64(width) / 64, Height: ascent + descent, Ascent: ascent, Descent: descent}
 }
 
@@ -572,10 +575,12 @@ func TestTextDimensionsMatchFace(t *testing.T) {
 	if err != nil || len(fonts) == 0 {
 		t.Fatalf("no fonts found: %v", err)
 	}
+
 	var ascii strings.Builder
 	for r := ' '; r <= '~'; r++ {
 		ascii.WriteRune(r)
 	}
+
 	texts := []string{"", "counter", "1234567", ascii.String(), "žluťoučký Привет 訪問 👋 e\u0301", "bad\xff\xc3utf8\x00"}
 
 	for _, path := range fonts {
@@ -585,6 +590,7 @@ func TestTextDimensionsMatchFace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			for _, text := range texts {
 				if got, want := g.calculateTextDimensions(text), faceTextDimensions(g, text); got != want {
 					t.Errorf("%s at %vpt, %q: got %+v, want %+v", filepath.Base(path), size, text, got, want)
@@ -601,13 +607,16 @@ func TestLargeFontSizeAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	_, err = g.GenerateFlat("counter", "1234567", "007ec6", "fff")
 	runtime.ReadMemStats(&after)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
 		t.Errorf("a 300pt badge allocated %d bytes, want at most 1 MiB", got)
 	}

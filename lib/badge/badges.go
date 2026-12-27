@@ -169,6 +169,7 @@ func (g *Generator) calculateTextDimensions(text string) textDimensions {
 	if !(size > 0) { // NaN; truetype falls back to 12pt
 		size = 12
 	}
+
 	scale := fixed.Int26_6(0.5 + (size * g.dpi * 64 / 72))
 
 	var glyph truetype.GlyphBuf
