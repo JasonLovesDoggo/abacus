@@ -36,9 +36,12 @@ func Auth(Client *redis.Client) gin.HandlerFunc {
 			if !c.Writer.Written() {
 				c.Status(http.StatusBadRequest)
 			}
+
 			c.Abort()
+
 			return
 		}
+
 		adminKey, err := Client.Get(context.Background(), adminDBKey).Result()
 		switch {
 		case errors.Is(err, redis.Nil):
