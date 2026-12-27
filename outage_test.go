@@ -17,8 +17,14 @@ func TestNoAnswerFromRedisIsAnError(t *testing.T) {
 
 	working := Client
 	defer func() { Client = working }()
-	Client = redis.NewClient(&redis.Options{Addr: silent.Addr().String(), ReadTimeout: 20 * time.Millisecond, MaxRetries: 1})
+
+	Client = redis.NewClient(&redis.Options{
+		Addr:        silent.Addr().String(),
+		ReadTimeout: 20 * time.Millisecond,
+		MaxRetries:  1,
+	})
 	defer Client.Close()
+
 	a := serve(t, setupTestRouter())
 
 	for _, tc := range []struct{ method, path, message string }{

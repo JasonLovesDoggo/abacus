@@ -27,9 +27,11 @@ func TestHandlerPanicReportsOneSentryEventAndReturns500(t *testing.T) {
 
 	router := setupTestRouter()
 	router.GET("/panic", func(*gin.Context) { panic("boom") })
+
 	a := serve(t, router)
 	a.request("GET", "/healthcheck", 200)
 	require.Empty(t, events)
+
 	a.request("GET", "/panic", 500)
 	require.Len(t, events, 1)
 	require.Equal(t, "boom", events[0].Message)

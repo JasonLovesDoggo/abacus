@@ -34,8 +34,10 @@ func TestRedisDialAllowsOneLostSYNButGivesUpWithinTwoSeconds(t *testing.T) {
 						return nil, ctx.Err()
 					}
 				}
+
 				client := redis.NewClient(opts)
 				defer client.Close()
+
 				start := time.Now()
 				require.ErrorIs(t, client.Ping(t.Context()).Err(), tc.want)
 				require.LessOrEqual(t, time.Since(start), 2*time.Second)
