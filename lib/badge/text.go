@@ -36,13 +36,16 @@ func (g *Generator) metricsFor(fontSize float64) *sizeMetrics {
 	if math.IsNaN(fontSize) {
 		fontSize = 12 // what truetype.NewFace does
 	}
+
 	scale := fixed.Int26_6(0.5 + (fontSize * dpi * 64 / 72))
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	if m, ok := g.sizes[scale]; ok {
 		return m
 	}
+
 	if len(g.sizes) >= maxCachedSizes {
 		// Drop any one size. If it was a common one, its next badge adds it back.
 		for old := range g.sizes {
@@ -50,12 +53,14 @@ func (g *Generator) metricsFor(fontSize float64) *sizeMetrics {
 			break
 		}
 	}
+
 	m := &sizeMetrics{
 		scale:   scale,
 		ascent:  g.scaleUp(g.ascent, scale),
 		descent: g.scaleUp(g.descent, scale),
 	}
 	g.sizes[scale] = m
+
 	return m
 }
 
@@ -79,22 +84,28 @@ func (g *Generator) textWidth(m *sizeMetrics, text string) float64 {
 				continue
 			}
 		}
+
 		if glyph == nil {
 			glyph = new(truetype.GlyphBuf)
 		}
+
 		if glyph.Load(g.font, m.scale, g.font.Index(r), font.HintingFull) != nil {
 			// At some scales, like those of overflowing font sizes, the font's
 			// setup program fails. The first glyph of every text then fails too,
 			// but later ones load, so widths depend on their place in the text.
 			cacheable = false
+
 			if glyph.Load(g.font, m.scale, g.font.Index('?'), font.HintingFull) != nil {
 				continue
 			}
 		}
+
 		width += glyph.AdvanceWidth
+
 		if cacheable && r < utf8.RuneSelf {
 			m.advances[r].Store(int32(glyph.AdvanceWidth))
 		}
 	}
+
 	return float64(width) / 64
 }

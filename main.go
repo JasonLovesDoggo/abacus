@@ -115,6 +115,7 @@ func main() {
 		// An open event stream counts too, so leave plenty of room.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
 	}
+
 	// Shutdown waits for requests in progress, and streams never finish on
 	// their own.
 	srv.RegisterOnShutdown(utils.ValueEventServer.CloseAll)

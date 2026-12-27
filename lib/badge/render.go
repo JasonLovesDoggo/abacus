@@ -26,6 +26,7 @@ var templates = map[string]badgeTemplate{
 func parseTemplate(source string) badgeTemplate {
 	leftText := regexp.MustCompile(`(?s){{if ne .LeftText ""}}(.*?){{end}}`)
 	braces := regexp.MustCompile(`{{\.|}}`)
+
 	return badgeTemplate{
 		withLeftText:    braces.Split(leftText.ReplaceAllString(source, "$1"), -1),
 		withoutLeftText: braces.Split(leftText.ReplaceAllString(source, ""), -1),
@@ -35,16 +36,20 @@ func parseTemplate(source string) badgeTemplate {
 // render fills in the placeholders. The values must be escaped already.
 func (t badgeTemplate) render(values map[string]string) []byte {
 	parts := t.withLeftText
+
 	if values["LeftText"] == "" {
 		parts = t.withoutLeftText
 	}
+
 	svg := make([]byte, 0, 2048)
 	for i, part := range parts {
 		if i%2 == 1 {
 			part = values[part]
 		}
+
 		svg = append(svg, part...)
 	}
+
 	return svg
 }
 
