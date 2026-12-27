@@ -86,8 +86,10 @@ impl Font {
             let x = 12 + 16 * i;
             let (off, len) = (u32_at(ttf, x + 8)? as usize, u32_at(ttf, x + 12)? as usize);
             let data = ttf.get(off..off + len).ok_or("bad table offset")?;
+
             tables.insert(&ttf[x..x + 4], data);
         }
+
         let table = |name: &[u8]| tables.get(name).copied().unwrap_or(&[]);
         let (head, hhea, maxp, cmap) = (table(b"head"), table(b"hhea"), table(b"maxp"), table(b"cmap"));
 
@@ -114,6 +116,7 @@ impl Font {
             vmtx: table(b"vmtx"),
         };
         font.parse_cmap(cmap)?;
+
         Ok(font)
     }
 
@@ -132,12 +135,14 @@ impl Font {
                 _ => {}
             }
         }
+
         let base = u32_at(cmap, best.ok_or("no usable cmap")? + 4)? as usize;
         match u16_at(cmap, base)? {
             4 => {
                 let n = u16_at(cmap, base + 6)? as usize / 2;
                 let (ends, starts) = (base + 14, base + 16 + 2 * n);
                 let (deltas, offsets) = (starts + 2 * n, starts + 4 * n);
+
                 for i in 0..n {
                     self.segments.push(Segment {
                         end: u16_at(cmap, ends + 2 * i)? as u32,
@@ -146,13 +151,16 @@ impl Font {
                         offset: u16_at(cmap, offsets + 2 * i)? as u32,
                     });
                 }
+
                 self.cmap_indexes = cmap.get(offsets + 2 * n..).unwrap_or(&[]);
+
                 Ok(())
             }
             12 => {
                 for i in 0..u32_at(cmap, base + 12)? as usize {
                     let at = base + 16 + 12 * i;
                     let start = u32_at(cmap, at)?;
+
                     self.segments.push(Segment {
                         start,
                         end: u32_at(cmap, at + 4)?,
@@ -160,6 +168,7 @@ impl Font {
                         offset: 0,
                     });
                 }
+
                 Ok(())
             }
             _ => Err("unsupported cmap format"),
@@ -183,12 +192,14 @@ impl Font {
                     as usize;
             }
         }
+
         0
     }
 
     fn scale(&self, x: i32) -> i32 {
         let half = self.units_per_em / 2;
         let x = if x >= 0 { x.wrapping_add(half) } else { x.wrapping_sub(half) };
+
         x / self.units_per_em
     }
 
@@ -196,11 +207,14 @@ impl Font {
         if i >= self.n_glyph {
             return Ok((0, 0));
         }
+
         if i >= self.n_hmetric {
             let p = 4 * (self.n_hmetric - 1);
             let bearing = i16_at(self.hmtx, p + 2 * (i - self.n_hmetric) + 4)?;
+
             return Ok((u16_at(self.hmtx, p)? as i32, bearing));
         }
+
         Ok((u16_at(self.hmtx, 4 * i)? as i32, i16_at(self.hmtx, 4 * i + 2)?))
     }
 
@@ -208,13 +222,16 @@ impl Font {
         if i >= self.n_glyph {
             return Ok((0, 0));
         }
+
         if 4 * i + 4 <= self.vmtx.len() {
             return Ok((u16_at(self.vmtx, 4 * i)? as i32, i16_at(self.vmtx, 4 * i + 2)?));
         }
+
         if self.os2.len() >= 72 {
             let (asc, desc) = (i16_at(self.os2, 68)?, i16_at(self.os2, 70)?);
             return Ok((asc - desc, asc - y_max));
         }
+
         Ok((self.units_per_em, 0))
     }
 
@@ -222,6 +239,7 @@ impl Font {
     pub fn metrics(&self, scale: i32) -> (i32, i32) {
         let em = self.units_per_em as f64;
         let ceil = |v: i32| (scale as f64 * v as f64 / em).ceil() as i32;
+
         (ceil(self.ascent), ceil(-self.descent))
     }
 
@@ -234,9 +252,11 @@ impl Font {
     pub fn advance(&self, scale: i32, c: u32, first: bool) -> Res<i32> {
         let index = self.index(c);
         let mut hinter = Hinter::new(self, scale)?;
+
         if !first {
             hinter.reset_twilight();
         }
+
         let mut glyph = Glyph {
             font: self,
             scale,
@@ -247,7 +267,9 @@ impl Font {
             metrics_set: false,
         };
         glyph.load(0, index, true)?;
+
         let mut advance = glyph.phantom[1].x.wrapping_sub(glyph.phantom[0].x);
+
         if self.hdmx.len() >= 8 {
             let n = u32_at(self.hdmx, 4)? as usize;
             if n > 3 + index {
@@ -259,6 +281,7 @@ impl Font {
                 }
             }
         }
+
         Ok(advance.wrapping_add(32) & !63)
     }
 }
@@ -278,17 +301,20 @@ impl Glyph<'_> {
         if depth >= 32 {
             return Err("excessive compound glyph recursion");
         }
+
         let font = self.font;
         let (g0, g1) = if font.long_loca {
             (u32_at(font.loca, 4 * i)?, u32_at(font.loca, 4 * i + 4)?)
         } else {
             (2 * u16_at(font.loca, 2 * i)? as u32, 2 * u16_at(font.loca, 2 * i + 2)? as u32)
         };
+
         let (mut glyf, mut contours, mut x_min, mut y_max): (&'static [u8], _, _, _) = (&[], 0, 0, 0);
         if g0 + 10 <= g1 {
             glyf = font.glyf.get(g0 as usize..g1 as usize).ok_or("bad glyph offset")?;
             contours = i16_at(glyf, 0)?;
             x_min = i16_at(glyf, 2)?;
+
             y_max = i16_at(glyf, 8)?;
         }
 
@@ -301,10 +327,12 @@ impl Glyph<'_> {
             pt(width / 2, y_max + top),
             pt(width / 2, y_max + top - height),
         ];
+
         if glyf.is_empty() {
             let n = self.points.len();
             self.add_phantoms(n, n, true, true);
             self.take_phantoms(true);
+
             return Ok(());
         }
 
@@ -312,6 +340,7 @@ impl Glyph<'_> {
             if contours != -1 {
                 return Err("negative number of contours");
             }
+
             self.load_compound(depth, glyf, use_metrics)?;
         } else {
             let (np0, ne0) = (self.points.len(), self.ends.len());
@@ -321,26 +350,33 @@ impl Glyph<'_> {
                 let current = self.points.split_off(np0);
                 let hinted =
                     self.hinter.run_glyph(program, current, unhinted, in_units, &self.ends[ne0..])?;
+
                 self.points.extend(hinted);
             }
+
             self.take_phantoms(use_metrics);
+
             if np0 != 0 {
                 for e in &mut self.ends[ne0..] {
                     *e += np0;
                 }
             }
         }
+
         if use_metrics {
             self.metrics_set = true;
         }
+
         Ok(())
     }
 
     fn take_phantoms(&mut self, keep: bool) {
         let n = self.points.len() - 4;
+
         if keep {
             self.phantom.copy_from_slice(&self.points[n..]);
         }
+
         self.points.truncate(n);
     }
 
@@ -350,10 +386,13 @@ impl Glyph<'_> {
             self.ends.push(1 + u16_at(glyf, at)? as usize);
             at += 2;
         }
+
         let len = u16_at(glyf, at)? as usize;
         at += 2;
+
         let program = glyf.get(at..at + len).ok_or(NO_DATA)?;
         at += len;
+
         if contours == 0 {
             return Ok(program);
         }
@@ -372,7 +411,9 @@ impl Glyph<'_> {
                 self.points.push(Point { flags, ..Default::default() });
             }
         }
+
         self.points.truncate(np1);
+
         for (short, same) in [(X_SHORT, X_SAME), (Y_SHORT, Y_SAME)] {
             let mut v = 0i16;
             for p in &mut self.points[np0..np1] {
@@ -383,9 +424,11 @@ impl Glyph<'_> {
                     v = v.wrapping_add(i16_at(glyf, at)? as i16);
                     at += 2;
                 }
+
                 if short == X_SHORT { p.x = v as i32 } else { p.y = v as i32 }
             }
         }
+
         Ok(program)
     }
 
@@ -405,21 +448,27 @@ impl Glyph<'_> {
             let flags = u16_at(glyf, at)?;
             let component = u16_at(glyf, at + 2)? as usize;
             let (mut dx, mut dy);
+
             if flags & WORDS != 0 {
                 (dx, dy) = (i16_at(glyf, at + 4)?, i16_at(glyf, at + 6)?);
                 at += 8;
             } else {
                 let pair = u16_at(glyf, at + 4)?.to_be_bytes();
                 (dx, dy) = (pair[0] as i8 as i32, pair[1] as i8 as i32);
+
                 at += 6;
             }
+
             if flags & XY_VALUES == 0 {
                 return Err("compound glyph transform vector");
             }
+
             let mut transform = None;
+
             if flags & ONE_SCALE != 0 {
                 let s = i16_at(glyf, at)?;
                 transform = Some([s, 0, 0, s]);
+
                 at += 2;
             } else if flags & XY_SCALE != 0 {
                 transform = Some([i16_at(glyf, at)?, 0, 0, i16_at(glyf, at + 2)?]);
@@ -437,11 +486,14 @@ impl Glyph<'_> {
             let saved = self.phantom;
             let from = self.points.len();
             self.load(depth + 1, component, use_metrics && flags & USE_MY_METRICS != 0)?;
+
             if flags & USE_MY_METRICS == 0 {
                 self.phantom = saved;
             }
+
             if let Some(t) = transform {
                 let mul = |a: i32, b: i32| ((a as i64 * b as i64 + (1 << 13)) >> 14) as i32;
+
                 for p in &mut self.points[from..] {
                     (p.x, p.y) = (
                         mul(p.x, t[0]).wrapping_add(mul(p.y, t[2])),
@@ -449,39 +501,50 @@ impl Glyph<'_> {
                     );
                 }
             }
+
             dx = self.font.scale(self.scale.wrapping_mul(dx));
             dy = self.font.scale(self.scale.wrapping_mul(dy));
+
             if flags & ROUND_XY != 0 {
                 dx = dx.wrapping_add(32) & !63;
                 dy = dy.wrapping_add(32) & !63;
             }
+
             for p in &mut self.points[from..] {
                 p.x = p.x.wrapping_add(dx);
                 p.y = p.y.wrapping_add(dy);
             }
+
             if flags & MORE == 0 {
                 break;
             }
         }
 
         let mut program: &[u8] = &[];
+
         if at + 2 <= glyf.len() {
             let len = u16_at(glyf, at)? as usize;
             program = glyf.get(at + 2..at + 2 + len).ok_or(NO_DATA)?;
         }
+
         let np1 = self.points.len();
         self.add_phantoms(np0, np1, false, !program.is_empty());
+
         for p in &mut self.points[np0..] {
             p.flags &= !(TOUCHED_X | TOUCHED_Y);
         }
+
         if !program.is_empty() {
             let current = self.points.split_off(np0);
             let ends: Vec<usize> = self.ends[ne0..].iter().map(|e| e - np0).collect();
             let hinted = self.hinter.run_glyph(program, current.clone(), current.clone(), current, &ends)?;
+
             self.points.extend(hinted);
         }
+
         let keep = !self.metrics_set;
         self.take_phantoms(keep);
+
         Ok(())
     }
 
@@ -496,12 +559,16 @@ impl Glyph<'_> {
         adjust: bool,
     ) -> (Vec<Point>, Vec<Point>) {
         self.points.extend(self.phantom);
+
         let in_units = if simple { self.points[np1..].to_vec() } else { Vec::new() };
+
         for p in &mut self.points[np1..] {
             p.x = self.font.scale(self.scale.wrapping_mul(p.x));
             p.y = self.font.scale(self.scale.wrapping_mul(p.y));
         }
+
         let n = self.points.len();
+
         if adjust {
             let x = self.points[n - 4].x;
             let dx = (x.wrapping_add(32) & !63).wrapping_sub(x);
@@ -509,9 +576,11 @@ impl Glyph<'_> {
                 p.x = p.x.wrapping_add(dx);
             }
         }
+
         let unhinted = if simple { self.points[np1..].to_vec() } else { Vec::new() };
         self.points[n - 3].x = self.points[n - 3].x.wrapping_add(32) & !63;
         self.points[n - 1].y = self.points[n - 1].y.wrapping_add(32) & !63;
+
         (in_units, unhinted)
     }
 }
@@ -568,10 +637,12 @@ impl GraphicsState {
         if self.period == 0 {
             return x;
         }
+
         let snap = |v: i32| {
             let v = v.wrapping_sub(self.phase).wrapping_add(self.threshold);
             if self.super45 { v / self.period * self.period } else { v & -self.period }
         };
+
         if x >= 0 {
             let r = snap(x);
             (if x != 0 && r < 0 { 0 } else { r }).wrapping_add(self.phase)
@@ -617,10 +688,13 @@ impl<'a> Hinter<'a> {
         h.reset_twilight();
         h.run(font.fpgm)?;
         h.default_gs = GraphicsState::initial();
+
         if !font.prep.is_empty() {
             h.run(font.prep)?;
+
             // The CVT program may not change these.
             let initial = GraphicsState::initial();
+
             h.default_gs = GraphicsState {
                 pv: initial.pv,
                 fv: initial.fv,
@@ -631,6 +705,7 @@ impl<'a> Hinter<'a> {
                 ..h.gs.clone()
             };
         }
+
         Ok(h)
     }
 
@@ -652,6 +727,7 @@ impl<'a> Hinter<'a> {
         self.zones[1] = [current, unhinted, in_units];
         self.ends = ends.to_vec();
         self.run(program)?;
+
         Ok(std::mem::take(&mut self.zones[1][CURRENT]))
     }
 
@@ -670,6 +746,7 @@ impl<'a> Hinter<'a> {
     fn point_mut(&mut self, pointer: usize, kind: usize, i: i32) -> Res<&mut Point> {
         let zone = self.zone(pointer)?;
         let points = &mut self.zones[zone][kind];
+
         usize::try_from(i).ok().and_then(|i| points.get_mut(i)).ok_or(OUT_OF_RANGE)
     }
 
@@ -690,23 +767,29 @@ impl<'a> Hinter<'a> {
         if fv[0] == 0x4000 && pv[0] == 0x4000 {
             p.x = p.x.wrapping_add(distance);
             p.flags |= if touch { TOUCHED_X } else { 0 };
+
             return Ok(());
         }
+
         if fv[1] == 0x4000 && pv[1] == 0x4000 {
             p.y = p.y.wrapping_add(distance);
             p.flags |= if touch { TOUCHED_Y } else { 0 };
+
             return Ok(());
         }
+
         let (fx, fy) = (fv[0] as i64, fv[1] as i64);
         let dot = (fx * pv[0] as i64 + fy * pv[1] as i64) >> 14;
         if fx != 0 {
             p.x = p.x.wrapping_add(mul_div(fx, distance as i64, dot)? as i32);
             p.flags |= if touch { TOUCHED_X } else { 0 };
         }
+
         if fy != 0 {
             p.y = p.y.wrapping_add(mul_div(fy, distance as i64, dot)? as i32);
             p.flags |= if touch { TOUCHED_Y } else { 0 };
         }
+
         Ok(())
     }
 
@@ -718,6 +801,7 @@ impl<'a> Hinter<'a> {
     fn displacement(&self, use_zp1: bool) -> Res<(usize, i32, i32)> {
         let (pointer, i) = if use_zp1 { (1, self.gs.rp[2]) } else { (0, self.gs.rp[1]) };
         let (p, q) = (self.point(pointer, CURRENT, i)?, self.point(pointer, UNHINTED, i)?);
+
         Ok((pointer, i, self.between(p, q, self.gs.pv)))
     }
 
@@ -728,6 +812,7 @@ impl<'a> Hinter<'a> {
             return Err(UNDERFLOW);
         }
         *top -= n;
+
         Ok(self.stack[*top..*top + n].iter().rev().copied().collect())
     }
 
@@ -745,9 +830,11 @@ impl<'a> Hinter<'a> {
 
     fn run(&mut self, mut program: &'static [u8]) -> Res<()> {
         self.gs = self.default_gs.clone();
+
         if program.len() > 50000 {
             return Err("too many instructions");
         }
+
         let (mut steps, mut pc, mut top) = (0, 0usize, 0usize);
         let mut calls: Vec<(&'static [u8], usize, i32)> = Vec::new();
 
@@ -756,10 +843,12 @@ impl<'a> Hinter<'a> {
             if steps == 100_000 {
                 return Err("too many steps");
             }
+
             let op = program[pc];
             if top < pops(op) {
                 return Err(UNDERFLOW);
             }
+
             match op {
                 0x00 | 0x01 => {
                     let v = if op == 0 { Y_AXIS } else { X_AXIS };
@@ -773,9 +862,11 @@ impl<'a> Hinter<'a> {
                 0x06..=0x09 => {
                     // SPVTL, SFVTL
                     top -= 2;
+
                     let p1 = self.point(0, CURRENT, self.stack[top])?;
                     let p2 = self.point(0, CURRENT, self.stack[top + 1])?;
                     let v = line(p1, p2, op & 1 != 0);
+
                     if op < 0x08 {
                         (self.gs.pv, self.gs.dv) = (v, v);
                     } else {
@@ -786,6 +877,7 @@ impl<'a> Hinter<'a> {
                     // SPVFS, SFVFS
                     top -= 2;
                     let v = normalize(self.stack[top] as i16, self.stack[top + 1] as i16);
+
                     if op == 0x0a {
                         (self.gs.pv, self.gs.dv) = (v, v);
                     } else {
@@ -797,15 +889,18 @@ impl<'a> Hinter<'a> {
                     if top + 1 >= self.stack.len() {
                         return Err(OVERFLOW);
                     }
+
                     let v = if op == 0x0c { self.gs.pv } else { self.gs.fv };
                     self.stack[top] = v[0] as i32;
                     self.stack[top + 1] = v[1] as i32;
+
                     top += 2;
                 }
                 0x0e => self.gs.fv = self.gs.pv,
                 0x0f => {
                     // ISECT
                     top -= 5;
+
                     let s = |i| self.stack[top + i];
                     let (a0, a1) = (self.point(1, CURRENT, s(1))?, self.point(1, CURRENT, s(2))?);
                     let (b0, b1) = (self.point(0, CURRENT, s(3))?, self.point(0, CURRENT, s(4))?);
@@ -826,10 +921,13 @@ impl<'a> Hinter<'a> {
                         let avg = |a: i32, b: i32, c: i32, d: i32| {
                             a.wrapping_add(b).wrapping_add(c).wrapping_add(d) / 4
                         };
+
                         (avg(a0.x, a1.x, b0.x, b1.x), avg(a0.y, a1.y, b0.y, b1.y))
                     };
+
                     let p = self.point_mut(2, CURRENT, i)?;
                     (p.x, p.y) = (x, y);
+
                     p.flags |= TOUCHED_X | TOUCHED_Y;
                 }
                 0x10..=0x12 => {
@@ -849,6 +947,7 @@ impl<'a> Hinter<'a> {
                     if self.stack[top] < 0 {
                         return Err("invalid data");
                     }
+
                     self.gs.loop_count = self.stack[top];
                 }
                 0x18 => self.gs.rounding(1 << 6, 0, 1 << 5),
@@ -864,6 +963,7 @@ impl<'a> Hinter<'a> {
                 0x1c => {
                     top -= 1;
                     pc = jump(pc, self.stack[top]);
+
                     continue;
                 }
                 0x1d => {
@@ -882,7 +982,9 @@ impl<'a> Hinter<'a> {
                     if top >= self.stack.len() {
                         return Err(OVERFLOW);
                     }
+
                     self.stack[top] = self.stack[top - 1];
+
                     top += 1;
                 }
                 0x21 => top -= 1,
@@ -892,7 +994,9 @@ impl<'a> Hinter<'a> {
                     if top >= self.stack.len() {
                         return Err(OVERFLOW);
                     }
+
                     self.stack[top] = top as i32;
+
                     top += 1;
                 }
                 0x25 | 0x26 => {
@@ -901,8 +1005,10 @@ impl<'a> Hinter<'a> {
                     if x <= 0 || x as usize >= top {
                         return Err("invalid data");
                     }
+
                     let from = top - 1 - x as usize;
                     self.stack[top - 1] = self.stack[from];
+
                     if op == 0x26 {
                         self.stack.copy_within(from + 1..top, from);
                         top -= 1;
@@ -911,15 +1017,18 @@ impl<'a> Hinter<'a> {
                 0x27 => {
                     // ALIGNPTS
                     top -= 2;
+
                     let (i, j) = (self.stack[top], self.stack[top + 1]);
                     let (p, q) = (self.point(1, CURRENT, i)?, self.point(0, CURRENT, j)?);
                     let d = self.between(q, p, self.gs.pv) / 2;
                     self.shift(1, i, d, true)?;
+
                     self.shift(0, j, -d, true)?;
                 }
                 0x29 => {
                     top -= 1;
                     let i = self.stack[top];
+
                     self.point_mut(0, CURRENT, i)?.flags &= !(TOUCHED_X | TOUCHED_Y);
                 }
                 0x2a | 0x2b => {
@@ -927,22 +1036,28 @@ impl<'a> Hinter<'a> {
                     if calls.len() >= 32 {
                         return Err("call stack overflow");
                     }
+
                     top -= 1;
+
                     let f = *self.functions.get(&self.stack[top]).ok_or("undefined function")?;
                     let mut count = 1;
+
                     if op == 0x2a {
                         top -= 1;
                         count = self.stack[top];
                     }
+
                     if count != 0 {
                         calls.push((program, pc, count));
                         (program, pc) = (f, 0);
+
                         continue;
                     }
                 }
                 0x2c => {
                     // FDEF: save everything up to and including the next ENDF.
                     let start = pc + 1;
+
                     loop {
                         pc += 1;
                         match program.get(pc) {
@@ -952,30 +1067,39 @@ impl<'a> Hinter<'a> {
                             Some(_) => pc = skip_payload(program, pc)?,
                         }
                     }
+
                     top -= 1;
+
                     self.functions.insert(self.stack[top], &program[start..=pc]);
                 }
                 0x2d => {
                     let call = calls.last_mut().ok_or("call stack underflow")?;
                     call.2 = call.2.wrapping_sub(1);
+
                     if call.2 != 0 {
                         pc = 0;
                         continue;
                     }
+
                     (program, pc) = (call.0, call.1);
+
                     calls.pop();
                 }
                 0x2e | 0x2f => {
                     // MDAP
                     top -= 1;
+
                     let i = self.stack[top];
                     let p = self.point(0, CURRENT, i)?;
                     let mut distance = 0;
+
                     if op == 0x2f {
                         let d = dot(p.x, p.y, self.gs.pv);
                         distance = self.gs.round(d).wrapping_sub(d);
                     }
+
                     self.shift(0, i, distance, true)?;
+
                     (self.gs.rp[0], self.gs.rp[1]) = (i, i);
                 }
                 0x30 | 0x31 => self.iup(op == 0x30)?,
@@ -984,7 +1108,9 @@ impl<'a> Hinter<'a> {
                     if (top as i64) < self.gs.loop_count as i64 {
                         return Err(UNDERFLOW);
                     }
+
                     let (_, _, d) = self.displacement(op & 1 == 0)?;
+
                     for i in self.looped(&mut top)? {
                         self.shift(2, i, d, true)?;
                     }
@@ -992,14 +1118,18 @@ impl<'a> Hinter<'a> {
                 0x34 | 0x35 => {
                     // SHC
                     top -= 1;
+
                     let (pointer, i, d) = self.displacement(op & 1 == 0)?;
+
                     if self.gs.zp[2] == 0 {
                         return Err("unimplemented SHC instruction");
                     }
+
                     let contour = self.stack[top];
                     if contour < 0 || self.ends.len() <= contour as usize {
                         return Err("contour out of range");
                     }
+
                     let contour = contour as usize;
                     let from = if contour > 0 { self.ends[contour - 1] } else { 0 };
                     let other_zone = self.gs.zp[pointer] != self.gs.zp[2];
@@ -1012,6 +1142,7 @@ impl<'a> Hinter<'a> {
                 0x36 | 0x37 => {
                     // SHZ
                     top -= 1;
+
                     let (pointer, i, d) = self.displacement(op & 1 == 0)?;
                     let zone = self.zone(2)?;
                     let limit = self.zones[zone][CURRENT].len() as i32 - if zone == 1 { 4 } else { 0 };
@@ -1034,12 +1165,14 @@ impl<'a> Hinter<'a> {
                     if (top as i64) < self.gs.loop_count as i64 {
                         return Err(UNDERFLOW);
                     }
+
                     let kind = if self.gs.zp.contains(&0) { UNHINTED } else { FONT_UNITS };
                     let rp = self.gs.rp;
                     let old = self.point(0, kind, rp[1])?;
                     let old_range = self.between(self.point(1, kind, rp[2])?, old, self.gs.dv);
                     let cur = self.point(0, CURRENT, rp[1])?;
                     let cur_range = self.between(self.point(1, CURRENT, rp[2])?, cur, self.gs.pv);
+
                     // Go holds pointers to both reference points, so it sees
                     // them move if they are themselves in the list.
                     for i in self.looped(&mut top)? {
@@ -1054,20 +1187,25 @@ impl<'a> Hinter<'a> {
                         } else {
                             -old_dist
                         };
+
                         self.shift(2, i, new_dist.wrapping_sub(cur_dist), true)?;
                     }
                 }
                 0x3a | 0x3b => {
                     // MSIRP
                     top -= 2;
+
                     let (i, distance) = (self.stack[top], self.stack[top + 1]);
                     let reference = self.point(0, CURRENT, self.gs.rp[0])?;
                     let d = self.between(self.point(1, CURRENT, i)?, reference, self.gs.pv);
+
                     if op == 0x3b {
                         self.gs.rp[0] = i;
                     }
+
                     self.gs.rp[1] = self.gs.rp[0];
                     self.gs.rp[2] = i;
+
                     self.shift(1, i, distance.wrapping_sub(d), true)?;
                 }
                 0x3c => {
@@ -1075,11 +1213,14 @@ impl<'a> Hinter<'a> {
                     if (top as i64) < self.gs.loop_count as i64 {
                         return Err(UNDERFLOW);
                     }
+
                     let rp0 = self.gs.rp[0];
                     self.point(0, CURRENT, rp0)?;
+
                     for i in self.looped(&mut top)? {
                         let reference = self.point(0, CURRENT, rp0)?;
                         let d = self.between(self.point(1, CURRENT, i)?, reference, self.gs.pv);
+
                         self.shift(1, i, d.wrapping_neg(), true)?;
                     }
                 }
@@ -1087,25 +1228,33 @@ impl<'a> Hinter<'a> {
                 0x3e | 0x3f => {
                     // MIAP
                     top -= 2;
+
                     let i = self.stack[top];
                     let mut distance = self.cvt_at(self.stack[top + 1]);
+
                     if self.gs.zp[0] == 0 {
                         let along = |f: i16| ((distance as i64 * f as i64) >> 14) as i32;
                         let (x, y) = (along(self.gs.fv[0]), along(self.gs.fv[1]));
                         let p = self.point_mut(0, UNHINTED, i)?;
                         (p.x, p.y) = (x, y);
+
                         let p = *p;
                         *self.point_mut(0, CURRENT, i)? = p;
                     }
+
                     let p = self.point(0, CURRENT, i)?;
                     let old = dot(p.x, p.y, self.gs.pv);
+
                     if op == 0x3f {
                         if distance.wrapping_sub(old).wrapping_abs() > self.gs.cut_in {
                             distance = old;
                         }
+
                         distance = self.gs.round(distance);
                     }
+
                     self.shift(0, i, distance.wrapping_sub(old), true)?;
+
                     (self.gs.rp[0], self.gs.rp[1]) = (i, i);
                 }
                 0x40 | 0x41 | 0xb0..=0xbf => {
@@ -1118,13 +1267,16 @@ impl<'a> Hinter<'a> {
                         0xb0..=0xb7 => ((op - 0xaf) as usize, false),
                         _ => ((op - 0xb7) as usize, true),
                     };
+
                     pc += 1;
                     if top + n > self.stack.len() {
                         return Err(OVERFLOW);
                     }
+
                     let size = if wide { 2 * n } else { n };
                     let data = program.get(pc..pc + size).ok_or(NO_DATA)?;
                     let slots = &mut self.stack[top..top + n];
+
                     if wide {
                         for (slot, b) in slots.iter_mut().zip(data.chunks_exact(2)) {
                             *slot = i16::from_be_bytes([b[0], b[1]]) as i32;
@@ -1134,8 +1286,10 @@ impl<'a> Hinter<'a> {
                             *slot = *b as i32;
                         }
                     }
+
                     top += n;
                     pc += size;
+
                     continue;
                 }
                 0x42 | 0x43 => {
@@ -1145,6 +1299,7 @@ impl<'a> Hinter<'a> {
                         .ok()
                         .and_then(|i| self.store.get_mut(i))
                         .ok_or("invalid data")?;
+
                     if op == 0x42 {
                         *slot = self.stack[top - 1];
                         top -= 2;
@@ -1161,24 +1316,29 @@ impl<'a> Hinter<'a> {
                     // GC
                     let (kind, v) = if op == 0x46 { (CURRENT, self.gs.pv) } else { (UNHINTED, self.gs.dv) };
                     let p = self.point(2, kind, self.stack[top - 1])?;
+
                     self.stack[top - 1] = dot(p.x, p.y, v);
                 }
                 0x48 => {
                     // SCFS
                     top -= 2;
+
                     let i = self.stack[top];
                     let p = self.point(2, CURRENT, i)?;
                     let d = self.stack[top + 1].wrapping_sub(dot(p.x, p.y, self.gs.pv));
                     self.shift(2, i, d, true)?;
+
                     if self.gs.zp[2] == 0 {
                         let p = self.point(2, CURRENT, i)?;
                         let q = self.point_mut(2, UNHINTED, i)?;
+
                         (q.x, q.y) = (p.x, p.y);
                     }
                 }
                 0x49 | 0x4a => {
                     // MD
                     top -= 1;
+
                     let (kind, v) = if op == 0x49 {
                         (CURRENT, self.gs.pv)
                     } else if self.gs.zp[0] == 0 || self.gs.zp[1] == 0 {
@@ -1186,12 +1346,15 @@ impl<'a> Hinter<'a> {
                     } else {
                         (FONT_UNITS, self.gs.dv)
                     };
+
                     let p = self.point(0, kind, self.stack[top - 1])?;
                     let q = self.point(1, kind, self.stack[top])?;
                     let mut d = self.between(p, q, v);
+
                     if kind == FONT_UNITS {
                         d = d.wrapping_mul(self.scale) / self.font.units_per_em;
                     }
+
                     self.stack[top - 1] = d;
                 }
                 0x4b | 0x4c => {
@@ -1199,7 +1362,9 @@ impl<'a> Hinter<'a> {
                     if top >= self.stack.len() {
                         return Err(OVERFLOW);
                     }
+
                     self.stack[top] = self.scale >> 6;
+
                     top += 1;
                 }
                 0x4d | 0x4e => self.gs.auto_flip = op == 0x4d,
@@ -1208,6 +1373,7 @@ impl<'a> Hinter<'a> {
                     // Two operands, one result.
                     top -= 1;
                     let (a, b) = (self.stack[top - 1], self.stack[top]);
+
                     self.stack[top - 1] = match op {
                         0x50 => (a < b) as i32,
                         0x51 => (a <= b) as i32,
@@ -1229,7 +1395,9 @@ impl<'a> Hinter<'a> {
                     if self.stack[top] == 0 {
                         return Err("division by zero");
                     }
+
                     let (a, b) = (self.stack[top - 1] as i64, self.stack[top] as i64);
+
                     self.stack[top - 1] = ((a << 6) / b) as i32;
                 }
                 0x56 | 0x57 => {
@@ -1263,24 +1431,30 @@ impl<'a> Hinter<'a> {
                 0x70 => {
                     top -= 2;
                     let v = self.font.scale(self.scale.wrapping_mul(self.stack[top + 1]));
+
                     self.set_cvt(self.stack[top], v);
                 }
                 0x5d | 0x71..=0x75 => self.delta(op, &mut top)?,
                 0x76 | 0x77 => {
                     // SROUND, S45ROUND
                     top -= 1;
+
                     let v = self.stack[top];
                     let mut period: i32 = match (v >> 6) & 3 {
                         0 => 1 << 5,
                         2 => 1 << 7,
                         _ => 1 << 6,
                     };
+
                     self.gs.super45 = op == 0x77;
+
                     if self.gs.super45 {
                         period = period * 46341 / 65536;
                     }
+
                     self.gs.period = period;
                     self.gs.phase = period * ((v >> 4) & 3) / 4;
+
                     self.gs.threshold = match v & 0x0f {
                         0 => period - 1,
                         x => period * (x - 4) / 8,
@@ -1308,12 +1482,14 @@ impl<'a> Hinter<'a> {
                 0x81 | 0x82 => {
                     // FLIPRGON, FLIPRGOFF
                     top -= 2;
+
                     let (i, j) = (self.stack[top], self.stack[top + 1]);
                     let points = &mut self.zones[1][CURRENT];
                     let len = points.len() as i64;
                     if i < 0 || i as i64 >= len || j < 0 || j as i64 >= len {
                         return Err(OUT_OF_RANGE);
                     }
+
                     for i in i..=j {
                         let p = &mut points[i as usize];
                         p.flags = if op == 0x81 { p.flags | ON_CURVE } else { p.flags & !ON_CURVE };
@@ -1322,9 +1498,11 @@ impl<'a> Hinter<'a> {
                 0x86 | 0x87 => {
                     // SDPVTL
                     top -= 2;
+
                     let (i, j) = (self.stack[top], self.stack[top + 1]);
                     let turn = op & 1 != 0;
                     self.gs.dv = line(self.point(1, UNHINTED, i)?, self.point(2, UNHINTED, j)?, turn);
+
                     self.gs.pv = line(self.point(1, CURRENT, i)?, self.point(2, CURRENT, j)?, turn);
                 }
                 0x88 => {
@@ -1338,6 +1516,7 @@ impl<'a> Hinter<'a> {
                 0xc0..=0xdf => {
                     // MDRP
                     top -= 1;
+
                     let i = self.stack[top];
                     let rp0 = self.gs.rp[0];
                     let reference = self.point(0, CURRENT, rp0)?;
@@ -1352,27 +1531,37 @@ impl<'a> Hinter<'a> {
                         );
                         self.font.scale(self.scale.wrapping_mul(d))
                     };
+
                     old = self.single_width(old);
+
                     let mut distance = if op & 0x04 != 0 { self.gs.round(old) } else { old };
+
                     if op & 0x08 != 0 {
                         distance = self.min_distance(old, distance);
                     }
+
                     self.gs.rp[1] = rp0;
                     self.gs.rp[2] = i;
+
                     if op & 0x10 != 0 {
                         self.gs.rp[0] = i;
                     }
+
                     let d = distance.wrapping_sub(self.between(p, reference, self.gs.pv));
+
                     self.shift(1, i, d, true)?;
                 }
                 0xe0..=0xff => {
                     // MIRP
                     top -= 2;
+
                     let i = self.stack[top];
                     let mut cvt = self.single_width(self.cvt_at(self.stack[top + 1]));
+
                     if self.gs.zp[1] == 0 {
                         return Err("unimplemented twilight point adjustment");
                     }
+
                     let rp0 = self.gs.rp[0];
                     let old =
                         self.between(self.point(1, UNHINTED, i)?, self.point(0, UNHINTED, rp0)?, self.gs.dv);
@@ -1381,57 +1570,73 @@ impl<'a> Hinter<'a> {
                     if self.gs.auto_flip && old ^ cvt < 0 {
                         cvt = -cvt;
                     }
+
                     let mut distance = cvt;
+
                     if op & 0x04 != 0 {
                         if self.gs.zp[0] == self.gs.zp[1]
                             && cvt.wrapping_sub(old).wrapping_abs() > self.gs.cut_in
                         {
                             distance = old;
                         }
+
                         distance = self.gs.round(distance);
                     }
+
                     if op & 0x08 != 0 {
                         distance = self.min_distance(old, distance);
                     }
+
                     self.gs.rp[1] = rp0;
                     self.gs.rp[2] = i;
+
                     if op & 0x10 != 0 {
                         self.gs.rp[0] = i;
                     }
+
                     self.shift(1, i, distance.wrapping_sub(cur), true)?;
                 }
                 _ => return Err("unrecognized instruction"),
             }
+
             pc += 1;
         }
+
         Ok(())
     }
 
     fn delta(&mut self, op: u8, top: &mut usize) -> Res<()> {
         *top -= 1;
+
         let n = self.stack[*top];
         if (*top as i64) < 2 * n as i64 {
             return Err(UNDERFLOW);
         }
+
         for _ in 0..n {
             *top -= 2;
+
             let (arg, target) = (self.stack[*top], self.stack[*top + 1]);
             let range = match op {
                 0x71 | 0x74 => 16,
                 0x72 | 0x75 => 32,
                 _ => 0,
             };
+
             let ppem = ((arg & 0xf0) >> 4) + range + self.gs.delta_base;
             if self.scale.wrapping_add(1 << 5) >> 6 != ppem {
                 continue;
             }
+
             let mut b = (arg & 0x0f) - 8;
             if b >= 0 {
                 b += 1;
             }
+
             // Go: a shift of 32 or more gives a zero divisor and panics.
             let divisor = 1i32.checked_shl(self.gs.delta_shift as u32).ok_or("bad delta shift")?;
             b = b * 64 / divisor;
+
             if op >= 0x73 {
                 let slot = usize::try_from(target).ok().and_then(|i| self.cvt.get_mut(i));
                 let slot = slot.ok_or("index out of range")?;
@@ -1440,6 +1645,7 @@ impl<'a> Hinter<'a> {
                 self.shift(0, target, b, true)?;
             }
         }
+
         Ok(())
     }
 
@@ -1451,12 +1657,14 @@ impl<'a> Hinter<'a> {
             if end > self.zones[1][CURRENT].len() {
                 return Err(OUT_OF_RANGE);
             }
+
             let touched: Vec<usize> =
                 (start..end).filter(|&i| self.zones[1][CURRENT][i].flags & mask != 0).collect();
             if let (Some(&first), Some(&last)) = (touched.first(), touched.last()) {
                 if first == last {
                     let [current, unhinted, _] = &mut self.zones[1];
                     let delta = axis(&current[first], y).wrapping_sub(axis(&unhinted[first], y));
+
                     for (i, p) in current.iter_mut().enumerate().take(end).skip(start) {
                         if i != first {
                             *axis_mut(p, y) = axis(p, y).wrapping_add(delta);
@@ -1466,13 +1674,18 @@ impl<'a> Hinter<'a> {
                     for pair in touched.windows(2) {
                         self.interpolate(y, pair[0] + 1..pair[1], pair[0], pair[1])?;
                     }
+
                     self.interpolate(y, last + 1..end, last, first)?;
+
                     self.interpolate(y, start..first, last, first)?;
                 }
             }
+
             self.ends.push(end);
+
             start = end;
         }
+
         Ok(())
     }
 
@@ -1482,6 +1695,7 @@ impl<'a> Hinter<'a> {
         if axis(&in_units[r1], y) > axis(&in_units[r2], y) {
             (r1, r2) = (r2, r1);
         }
+
         let (ifu1, ifu2) = (axis(&in_units[r1], y), axis(&in_units[r2], y));
         let (unh1, unh2) = (axis(&unhinted[r1], y), axis(&unhinted[r2], y));
         let delta1 = axis(&current[r1], y).wrapping_sub(unh1);
@@ -1501,11 +1715,14 @@ impl<'a> Hinter<'a> {
                         *scale.insert(mul_div(span as i64, 0x10000, (ifu2 - ifu1) as i64)?)
                     }
                 };
+
                 let n = axis(&in_units[i], y).wrapping_sub(ifu1) as i64 * scale;
                 let n = if n >= 0 { n + 0x8000 } else { n - 0x8000 };
+
                 unh1.wrapping_add(delta1).wrapping_add((n / 0x10000) as i32)
             };
         }
+
         Ok(())
     }
 }
@@ -1565,6 +1782,7 @@ fn pops(op: u8) -> usize {
         1, //
         0, 2, 2, 0, 0, 1, 2, 2, 1, 1, 3, 2, 2, 1, 2, 0,
     ];
+
     match op {
         0..=0x8f => LOW[op as usize] as usize,
         0x90..=0xbf => 0,
@@ -1589,6 +1807,7 @@ fn normalize(x: i16, y: i16) -> Vector {
     let (x, y) = (x as f64, y as f64);
     let l = 16384.0 / x.hypot(y);
     let round = |v: f64| if v >= 0.0 { (v + 0.5) as i16 } else { (v - 0.5) as i16 };
+
     [round(x * l), round(y * l)]
 }
 
@@ -1598,9 +1817,11 @@ fn mul_div(x: i64, y: i64, z: i64) -> Res<i64> {
     if z < 0 {
         (xy, z) = (-xy, -z);
     }
+
     if z == 0 {
         return Err("division by zero");
     }
+
     Ok(if xy >= 0 { (xy + z / 2) / z } else { (xy - z / 2) / z })
 }
 

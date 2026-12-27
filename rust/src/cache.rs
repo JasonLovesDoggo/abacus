@@ -66,14 +66,17 @@ impl Cache {
         // Reads through GETEX, so a counter that is still read never expires.
         let fetch = async || {
             bump(&self.misses);
+
             Ok(match redis.call(Command::GetEx, &[b"GETEX", key, b"EX", ttl_seconds.as_bytes()]).await? {
                 Value::Nil => Counter::Missing,
                 value => value.text().parse().map_or(Counter::NotANumber, Counter::Value),
             })
         };
+
         if self.ttl.is_zero() {
             return fetch().await;
         }
+
         loop {
             let waiting = match self.entries.borrow_mut().get_mut(key) {
                 Some(Entry::Ready(value, expires)) if Instant::now() <= *expires => {
@@ -83,18 +86,23 @@ impl Cache {
                 Some(Entry::Filling(waiters)) => {
                     let (tx, rx) = oneshot::channel();
                     waiters.push(tx);
+
                     Some(rx)
                 }
                 _ => None,
             };
+
             if let Some(rx) = waiting {
                 if let Ok(result) = rx.await {
                     bump(&self.hits);
                     return result;
                 }
+
                 continue;
             }
+
             self.entries.borrow_mut().insert(key.clone(), Entry::Filling(Vec::new()));
+
             let fill = Fill(self, key);
             let result = fetch().await;
             let done = match result {
@@ -104,12 +112,15 @@ impl Cache {
                     .insert(key.clone(), Entry::Ready(value, Instant::now() + self.ttl)),
                 Err(_) => self.entries.borrow_mut().remove(key),
             };
+
             drop(fill);
+
             if let Some(Entry::Filling(waiters)) = done {
                 for tx in waiters {
                     let _ = tx.send(result);
                 }
             }
+
             return result;
         }
     }
@@ -124,6 +135,7 @@ impl Cache {
             Entry::Ready(_, expires) => now <= *expires,
             Entry::Filling(_) => true,
         });
+
         self.evicted.set(self.evicted.get() + (before - entries.len()) as u64);
     }
 }

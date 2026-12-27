@@ -44,7 +44,9 @@ impl Histogram {
         if let Some(i) = BUCKETS.iter().position(|(bound, _)| ns <= *bound) {
             self.buckets[i] += 1;
         }
+
         self.count += 1;
+
         self.nanos += ns;
     }
 
@@ -54,6 +56,7 @@ impl Histogram {
             total += n;
             let _ = writeln!(out, "{name}_bucket{{{labels},le=\"{le}\"}} {total}");
         }
+
         let _ = writeln!(out, "{name}_bucket{{{labels},le=\"+Inf\"}} {}", self.count);
         let _ = writeln!(out, "{name}_sum{{{labels}}} {}", self.nanos as f64 / 1e9);
         let _ = writeln!(out, "{name}_count{{{labels}}} {}", self.count);
@@ -145,11 +148,13 @@ impl Metrics {
         let method = METHODS.iter().position(|m| *m == method).unwrap_or(METHODS.len() - 1);
         let class = (status as usize / 100).clamp(1, 5) - 1;
         let series = (route as usize * METHODS.len() + method) * CLASSES.len() + class;
+
         self.http.borrow_mut()[series].get_or_insert_default().observe(took);
     }
 
     pub fn redis(&self, kind: Redis, took: Duration, failed: bool) {
         self.redis.borrow_mut()[kind as usize].observe(took);
+
         if failed {
             let errors = &self.redis_errors[kind as usize];
             errors.set(errors.get() + 1);
@@ -160,20 +165,26 @@ impl Metrics {
         let mut out = String::with_capacity(64 * 1024);
         let name = "abacus_http_request_duration_seconds";
         let _ = writeln!(out, "# TYPE {name} histogram");
+
         for (i, series) in self.http.borrow().iter().enumerate() {
             if let Some(h) = series {
                 let class = CLASSES[i % CLASSES.len()];
                 let method = METHODS[i / CLASSES.len() % METHODS.len()];
                 let route = ROUTES[i / CLASSES.len() / METHODS.len()];
+
                 h.write(&mut out, name, &format!("method=\"{method}\",route=\"{route}\",status=\"{class}\""));
             }
         }
+
         let name = "abacus_redis_cmd_duration_seconds";
         let _ = writeln!(out, "# TYPE {name} histogram");
+
         for (h, cmd) in self.redis.borrow().iter().zip(REDIS).filter(|(h, _)| h.count > 0) {
             h.write(&mut out, name, &format!("cmd=\"{cmd}\",pool=\"main\""));
         }
+
         let _ = writeln!(out, "# TYPE abacus_redis_cmd_errors_total counter");
+
         for (n, cmd) in self.redis_errors.iter().zip(REDIS).filter(|(n, _)| n.get() > 0) {
             let _ = writeln!(out, "abacus_redis_cmd_errors_total{{cmd=\"{cmd}\",pool=\"main\"}} {}", n.get());
         }
@@ -181,6 +192,7 @@ impl Metrics {
         let mut single = |name: &str, kind: &str, value: f64| {
             let _ = writeln!(out, "# TYPE {name} {kind}\n{name} {value}");
         };
+
         single("abacus_sse_clients_total", "gauge", app.hub.clients() as f64);
         single("abacus_sse_keys_tracked", "gauge", app.hub.keys() as f64);
         single("abacus_sse_message_queue_depth", "gauge", 0.0);
@@ -191,14 +203,17 @@ impl Metrics {
         single("abacus_get_cache_evicted_total", "counter", app.cache.evicted.get() as f64);
         single("abacus_get_cache_size", "gauge", app.cache.len() as f64);
         single("abacus_stats_paths_tracked", "gauge", app.stats.seen() as f64);
+
         let tasks = tokio::runtime::Handle::current().metrics().num_alive_tasks();
         single("abacus_tasks", "gauge", tasks as f64);
+
         let _ = writeln!(
             out,
             "# TYPE abacus_redis_pool_total_conns gauge\nabacus_redis_pool_total_conns{{pool=\"main\"}} {}",
             app.redis.connected.get() as u8
         );
         process(&mut out);
+
         out
     }
 }
@@ -208,12 +223,15 @@ fn process(out: &mut String) {
     let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
         return;
     };
+
     // Fields after the parenthesised name, which may itself contain spaces.
     let fields: Vec<f64> = match stat.rsplit_once(')') {
         Some((_, rest)) => rest.split_whitespace().map(|f| f.parse().unwrap_or(0.0)).collect(),
         None => return,
     };
+
     let field = |n: usize| fields.get(n - 3).copied().unwrap_or(0.0);
+
     // SAFETY: sysconf has no preconditions.
     let (ticks, page) =
         unsafe { (libc::sysconf(libc::_SC_CLK_TCK) as f64, libc::sysconf(libc::_SC_PAGESIZE) as f64) };
@@ -222,6 +240,7 @@ fn process(out: &mut String) {
         .and_then(|s| s.lines().find_map(|l| l.strip_prefix("btime ")?.parse::<f64>().ok()))
         .unwrap_or(0.0);
     let fds = std::fs::read_dir("/proc/self/fd").map(|d| d.count()).unwrap_or(0);
+
     for (name, kind, value) in [
         ("process_cpu_seconds_total", "counter", (field(14) + field(15)) / ticks),
         ("process_resident_memory_bytes", "gauge", field(24) * page),

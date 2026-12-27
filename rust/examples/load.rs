@@ -26,6 +26,7 @@ fn usage(pid: &str) -> (f64, f64, f64) {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("the server is running");
     let fields: Vec<&str> = stat.rsplit_once(')').unwrap().1.split_whitespace().collect();
     let ticks = |i: usize| fields[i].parse::<f64>().unwrap() / 100.0;
+
     (ticks(11), ticks(12), fields[21].parse::<f64>().unwrap() * 4096.0 / 1e6)
 }
 
@@ -33,6 +34,7 @@ fn usage(pid: &str) -> (f64, f64, f64) {
 fn mix(n: u64) -> u64 {
     let mut x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+
     x ^ (x >> 27)
 }
 
@@ -40,6 +42,7 @@ fn path(scenario: &str, n: u64) -> (String, String) {
     let r = mix(n);
     let ip = |clients: u64| format!("10.{}.{}.7", r % clients / 256, r % clients % 256);
     let key = r >> 32;
+
     match scenario {
         "hit-hot" | "streams" => ("/hit/load/hot".into(), ip(60000)),
         "hit" => (format!("/hit/load/k{}", key % 20000), ip(60000)),
@@ -65,14 +68,17 @@ async fn drain(mut body: Incoming) -> bool {
             return false;
         }
     }
+
     true
 }
 
 async fn connect(addr: &str) -> SendRequest<Empty> {
     let stream = TcpStream::connect(addr).await.expect("the server accepts connections");
     stream.set_nodelay(true).unwrap();
+
     let (send, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(stream)).await.unwrap();
     tokio::spawn(connection);
+
     send
 }
 
@@ -97,14 +103,17 @@ async fn send(
     let mut to = to.clone();
     let sent = async {
         to.ready().await.ok()?;
+
         let response = to.send_request(request).await.ok()?;
         let status = response.status().as_u16();
+
         drain(response.into_body()).await.then_some(status)
     };
     match tokio::time::timeout(Duration::from_secs(10), sent).await {
         Ok(Some(status)) => _ = totals.statuses[status as usize / 100].fetch_add(1, Relaxed),
         _ => _ = totals.failed.fetch_add(1, Relaxed),
     }
+
     due.elapsed().as_micros() as u32
 }
 
@@ -128,15 +137,19 @@ async fn main() {
         if i % 200 == 0 {
             stream_pool.push(connect(addr).await);
         }
+
         let request = http::Request::get(format!("http://{addr}/stream/load/hot"))
             .header("x-forwarded-for", format!("10.9.{}.{}", i / 250, i % 250))
             .body(Empty::new())
             .unwrap();
         let to = stream_pool.last_mut().unwrap();
         to.ready().await.unwrap();
+
         let mut body = to.send_request(request).await.unwrap().into_body();
         assert!(!body.is_end_stream());
+
         let frames = frames.clone();
+
         tokio::spawn(async move {
             while let Some(Ok(frame)) =
                 std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
@@ -158,11 +171,13 @@ async fn main() {
     for worker in 0..concurrency {
         let to = pool[worker as usize % pool.len()].clone();
         let (addr, scenario, totals, next) = (addr.clone(), scenario.clone(), totals.clone(), next.clone());
+
         workers.push(tokio::spawn(async move {
             let mut took = Vec::new();
             loop {
                 let n = next.fetch_add(1, Relaxed);
                 let mut due = Instant::now();
+
                 if rate > 0.0 {
                     let at = start + Duration::from_secs_f64(n as f64 / rate);
                     if at > due {
@@ -170,11 +185,14 @@ async fn main() {
                     } else if due - at > Duration::from_millis(20) {
                         totals.late.fetch_add(1, Relaxed);
                     }
+
                     due = at;
                 }
+
                 if due >= start + length {
                     return took;
                 }
+
                 took.push(send(&to, &addr, &scenario, n, due, &totals).await);
             }
         }));

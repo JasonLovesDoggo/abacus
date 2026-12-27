@@ -93,6 +93,7 @@ fn reply(status: StatusCode, content_type: HeaderValue, body: impl Into<Bytes>) 
     let mut r = Response::new(Body::Full(Some(body.into())));
     *r.status_mut() = status;
     r.headers_mut().insert(header::CONTENT_TYPE, content_type);
+
     r
 }
 
@@ -107,6 +108,7 @@ fn error(status: StatusCode, message: &str) -> Reply {
     body.extend_from_slice(b"{\"error\":");
     gofmt::json_string(&mut body, message);
     body.push(b'}');
+
     reply(status, JSON, body)
 }
 
@@ -122,6 +124,7 @@ fn internal(message: &str) -> Reply {
 fn value(count: i64, callback: Option<Cow<str>>) -> Reply {
     let mut n = itoa::Buffer::new();
     let n = n.format(count);
+
     match callback.filter(|c| !c.is_empty()) {
         None => reply(StatusCode::OK, JSON, [b"{\"value\":", n.as_bytes(), b"}"].concat()),
         Some(callback) => reply(
@@ -139,14 +142,17 @@ fn redirect(method: &str, status: StatusCode, to: &str) -> Reply {
             let href = to.replace('&', "&amp;").replace('\'', "&#39;").replace('"', "&#34;");
             let href = href.replace('<', "&lt;").replace('>', "&gt;");
             let text = status.canonical_reason().unwrap_or_default();
+
             reply(status, HTML, format!("<a href=\"{href}\">{text}</a>.\n\n"))
         }
         "HEAD" => reply(status, HTML, ""),
         _ => empty(status),
     };
+
     if let Ok(location) = HeaderValue::from_str(to) {
         r.headers_mut().insert(header::LOCATION, location);
     }
+
     r
 }
 
@@ -163,6 +169,7 @@ pub async fn handle(app: Rc<App>, peer: IpAddr, req: Request<Incoming>) -> Resul
     let start = Instant::now();
     let (parts, body) = req.into_parts();
     drop(body);
+
     let method = parts.method.as_str();
     let raw_query = parts.uri.query().unwrap_or("");
     let Some(path) = percent_decode(parts.uri.path(), false) else {
@@ -178,11 +185,14 @@ pub async fn handle(app: Rc<App>, peer: IpAddr, req: Request<Incoming>) -> Resul
         // Gin answers these before any middleware: no log, metrics or CORS.
         Match::Redirect(to) => {
             let mut to = encode_path(&to);
+
             if let Some(q) = parts.uri.query() {
                 to = format!("{to}?{q}");
             }
+
             let status =
                 if method == "GET" { StatusCode::MOVED_PERMANENTLY } else { StatusCode::TEMPORARY_REDIRECT };
+
             return Ok(redirect(method, status, &to));
         }
         Match::None => (Route::Unmatched, "", ""),
@@ -207,6 +217,7 @@ pub async fn handle(app: Rc<App>, peer: IpAddr, req: Request<Incoming>) -> Resul
             }
         }
     };
+
     if cross_origin && method != "OPTIONS" {
         response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     }
@@ -214,13 +225,16 @@ pub async fn handle(app: Rc<App>, peer: IpAddr, req: Request<Incoming>) -> Resul
     if !matches!(response.body(), Body::Stream(_)) {
         let latency = start.elapsed();
         let status = response.status().as_u16();
+
         // Health checks would swamp the histogram, and a stream's length
         // isn't a latency.
         if !matches!(route, Route::Healthcheck | Route::Stream) {
             app.metrics.http(method, route, status, latency);
         }
+
         app.log.access(&Access { status, latency, ip, method, path: &call.target() });
     }
+
     Ok(response)
 }
 
@@ -229,21 +243,25 @@ pub async fn handle(app: Rc<App>, peer: IpAddr, req: Request<Incoming>) -> Resul
 /// header comes first; Fly sets Fly-Client-IP itself, so clients can't fake it.
 fn client_ip(app: &App, headers: &HeaderMap) -> Option<IpAddr> {
     let parse = |v: &str| v.trim().parse::<IpAddr>().ok();
+
     if let Some(name) = &app.client_ip_header
         && let Some(ip) = headers.get(name).and_then(|v| parse(v.to_str().ok()?))
     {
         return Some(ip);
     }
+
     const FORWARDED: HeaderName = HeaderName::from_static("x-forwarded-for");
     const REAL: HeaderName = HeaderName::from_static("x-real-ip");
     [FORWARDED, REAL].iter().find_map(|name| {
         let mut first = None;
+
         for value in headers.get_all(name) {
             for item in value.to_str().ok()?.split(',') {
                 let ip = parse(item)?;
                 first.get_or_insert(ip);
             }
         }
+
         first
     })
 }
@@ -255,6 +273,7 @@ fn is_cross_origin(headers: &HeaderMap, authority: Option<&str>) -> bool {
     let host = authority.or_else(|| headers.get(header::HOST)?.to_str().ok()).unwrap_or("");
     let origin = origin.to_str().unwrap_or("");
     let bare = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://"));
+
     bare != Some(host)
 }
 
@@ -271,15 +290,18 @@ fn preflight() -> Reply {
     );
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("43200"));
+
     r
 }
 
 fn favicon(method: &str, content_type: &'static str, data: &'static [u8]) -> Reply {
     let mut r = reply(StatusCode::OK, HeaderValue::from_static(content_type), data);
+
     if method == "HEAD" {
         r.headers_mut().insert(header::CONTENT_LENGTH, data.len().into());
         *r.body_mut() = Body::Full(None);
     }
+
     r
 }
 
@@ -288,16 +310,20 @@ fn from_origin_or_referer(value: Option<&HeaderValue>, header: &str, token: &str
     if value.is_empty() {
         return Err(bad_request(&format!("{header} header is required if {token} is used")));
     }
+
     let scheme = value.starts_with("http://") || value.starts_with("https://");
     if !scheme || value.contains([' ', '\t', '\n', '\r', '<', '>', '"', '\'', '\\', '%', '{', '}']) {
         return Err(bad_request(&format!("Invalid {header} header format")));
     }
+
     let mut value = value.into_owned();
     let mut end = value.len().min(64);
     while !value.is_char_boundary(end) {
         end -= 1;
     }
+
     value.truncate(end);
+
     Ok(value)
 }
 
@@ -307,11 +333,13 @@ fn validate(what: &str, s: &str) -> Result<(), Reply> {
             "Invalid {what}: length must be between 3 and 64 characters inclusive"
         )));
     }
+
     if !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) {
         return Err(bad_request(&format!(
             "Invalid {what}: must match the pattern ^[A-Za-z0-9_\\-.]{{3,64}}$"
         )));
     }
+
     Ok(())
 }
 
@@ -334,12 +362,15 @@ impl Call<'_> {
                 "Route not found. Use /create/:namespace/:key or /hit/:key instead.",
             ));
         }
+
         let (namespace, key) =
             if key.is_empty() { ("default", self.namespace) } else { (self.namespace, key) };
+
         // Gin's handlers return without writing here, which sends a bare 200.
         if namespace.is_empty() || key.is_empty() {
             return Err(empty(StatusCode::OK));
         }
+
         Ok((namespace, key))
     }
 
@@ -360,14 +391,17 @@ impl Call<'_> {
     fn db_key(&self, check: bool) -> Result<Bytes, Reply> {
         let (namespace, key) = self.names()?;
         let (namespace, key) = (self.resolve(namespace)?, self.resolve(key)?);
+
         if check {
             validate("namespace", &namespace)?;
             validate("key", &key)?;
         }
+
         let mut out = Vec::with_capacity(3 + namespace.len() + key.len());
         for part in ["K:", &namespace, ":", &key] {
             out.extend_from_slice(part.as_bytes());
         }
+
         Ok(out.into())
     }
 
@@ -376,6 +410,7 @@ impl Call<'_> {
         if !self.app.rate_limit {
             return self.run(route, ip, start, version).await;
         }
+
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         let decision = self.app.limiter.check(ip, now);
         let mut r = if decision.limited {
@@ -383,18 +418,22 @@ impl Call<'_> {
             let mut r =
                 error(StatusCode::TOO_MANY_REQUESTS, &format!("Too many requests. Try again in {wait}s"));
             r.headers_mut().insert(header::RETRY_AFTER, wait.into());
+
             r
         } else {
             self.run(route, ip, start, version).await
         };
+
         const POLICY: HeaderName = HeaderName::from_static("ratelimit-policy");
         const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
         const RESET: HeaderName = HeaderName::from_static("ratelimit-reset");
         debug_assert!(decision.remaining <= LIMIT);
+
         let h = r.headers_mut();
         h.insert(POLICY, HeaderValue::from_static("30;w=10"));
         h.insert(REMAINING, decision.remaining.into());
         h.insert(RESET, decision.reset.into());
+
         r
     }
 
@@ -420,6 +459,7 @@ impl Call<'_> {
             Route::Delete | Route::Set | Route::Reset | Route::Update => self.owner(route).await,
             Route::FaviconSvg | Route::FaviconIco | Route::Unmatched => Ok(empty(StatusCode::NOT_FOUND)),
         };
+
         result.unwrap_or_else(|r| r)
     }
 
@@ -442,6 +482,7 @@ impl Call<'_> {
             Counter::Value(n) => n,
             _ => 0,
         };
+
         Ok(value(count, self.param("callback")))
     }
 
@@ -455,6 +496,7 @@ impl Call<'_> {
             fontsize: p[4].as_deref(),
             font: p[5].as_deref(),
         };
+
         Ok(reply(StatusCode::OK, SVG, self.app.badges.render(&params, count)?))
     }
 
@@ -467,11 +509,13 @@ impl Call<'_> {
             body.push(b'}');
             reply(StatusCode::INTERNAL_SERVER_ERROR, JSON, body)
         })?;
+
         // GitHub's image proxy caches badges unless told not to.
         r.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("max-age=0, no-cache, no-store, must-revalidate"),
         );
+
         Ok(r)
     }
 
@@ -488,17 +532,22 @@ impl Call<'_> {
             h.insert(header::CONTENT_TYPE, EVENT_STREAM);
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
             h.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+
             if version < Version::HTTP_2 {
                 h.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
             }
+
             r
         };
+
         let key = self.db_key(true).map_err(|mut r| {
             if r.status() == StatusCode::OK {
                 *r.status_mut() = StatusCode::BAD_REQUEST;
             }
+
             as_stream(r)
         })?;
+
         // Subscribe before reading, so no update can fall between the two.
         let subscription = self.app.hub.subscribe(key.clone());
         match self.app.redis.call(Command::Get, &[b"GET", &key]).await {
@@ -509,8 +558,10 @@ impl Call<'_> {
             }
             Err(_) => self.app.log.line("stream: could not read the starting value"),
         }
+
         let stream =
             Stream { subscription, app: self.app.clone(), start, ip, target: self.target().into_owned() };
+
         Ok(as_stream(Response::new(Body::Stream(stream))))
     }
 
@@ -520,9 +571,11 @@ impl Call<'_> {
             None => 0,
             Some(v) => gofmt::atoi(&v).ok_or_else(|| bad_request("initializer must be a number"))?,
         };
+
         const SCRIPT: &[u8] =
             b"if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) == false then return 0 end \
             redis.call('SET', KEYS[2], ARGV[3]) return 1";
+
         let admin_key = uuid_v4();
         let created = self
             .app
@@ -545,13 +598,16 @@ impl Call<'_> {
         if created == Value::Int(0) {
             return Err(error(StatusCode::CONFLICT, "Key already exists, please use a different key."));
         }
+
         self.app.hub.publish(&db_key, initial);
+
         let (namespace, key) = self.names()?;
         let mut body = format!("{{\"admin_key\":\"{admin_key}\",\"key\":").into_bytes();
         gofmt::json_string(&mut body, key);
         body.extend_from_slice(b",\"namespace\":");
         gofmt::json_string(&mut body, namespace);
         body.extend_from_slice(format!(",\"value\":{initial}}}").as_bytes());
+
         Ok(reply(StatusCode::CREATED, JSON, body))
     }
 
@@ -573,13 +629,16 @@ impl Call<'_> {
         if matches!(count, Value::Error(_)) {
             return Err(internal(GET_FAILED));
         }
+
         let exists = *ttl != -2;
         let count = if exists { gofmt::atoi(count.text()).unwrap_or(0) } else { -1 };
+
         // -1 (no expiry) and -2 (no key) come out as nanoseconds in Go.
         let (seconds, text) = match ttl {
             t if *t < 0 => (format!("{t}e-09"), format!("{t}ns")),
             t => (t.to_string(), gofmt::duration(Duration::from_secs(*t as u64))),
         };
+
         let mut body = format!(
             "{{\"exists\":{exists},\"expires_in\":{seconds},\"expires_str\":\"{text}\",\"full_key\":"
         )
@@ -588,6 +647,7 @@ impl Call<'_> {
         body.extend_from_slice(
             format!(",\"is_genuine\":{},\"value\":{count}}}", *admin_exists == 0).as_bytes(),
         );
+
         Ok(reply(StatusCode::OK, JSON, body))
     }
 
@@ -626,12 +686,15 @@ impl Call<'_> {
         )
         .into_bytes();
         gofmt::json_string(&mut body, &self.app.shard);
+
         let uptime = gofmt::duration(self.app.start.elapsed());
+
         // 60 hits per key, the average over the first 6 million requests.
         let keys = create + hit / 60;
         body.extend_from_slice(
             format!(",\"total_keys\":{keys},\"uptime\":\"{uptime}\",\"version\":\"{VERSION}\"}}").as_bytes(),
         );
+
         Ok(reply(StatusCode::OK, JSON, body))
     }
 
@@ -648,12 +711,15 @@ impl Call<'_> {
                 )
             })?,
         };
+
         let key = self.db_key(false).map_err(|mut r| {
             if r.status() == StatusCode::OK {
                 *r.status_mut() = StatusCode::BAD_REQUEST;
             }
+
             r
         })?;
+
         let admin = admin_name(&key);
         match self.app.redis.call(Command::Get, &[b"GET", &admin]).await {
             Ok(Value::Bytes(want)) if same(&want, token.as_bytes()) => {}
@@ -671,15 +737,19 @@ impl Call<'_> {
             let raw = self.param("value").filter(|v| !v.is_empty()).ok_or_else(|| {
                 bad_request("value is required, please provide a number in the fmt of ?value=NEW_VALUE")
             })?;
+
             gofmt::atoi(&raw).ok_or_else(|| bad_request(not_a_number))
         };
+
         match route {
             Route::Delete => {
                 let _ = self.app.redis.call(Command::Del, &[b"DEL", &key, &admin]).await;
                 self.app.hub.close(&key);
+
                 let mut body = b"{\"message\":".to_vec();
                 gofmt::json_string(&mut body, &format!("Deleted key: {}", String::from_utf8_lossy(&key)));
                 body.extend_from_slice(b",\"status\":\"ok\"}");
+
                 Ok(reply(StatusCode::OK, JSON, body))
             }
             Route::Update => {
@@ -690,9 +760,11 @@ impl Call<'_> {
                          ?value=NEW_VALUE",
                     ));
                 }
+
                 let key = self.db_key(true)?;
                 const SCRIPT: &[u8] = b"if redis.call('EXISTS', KEYS[1]) == 0 then return nil end \
                     return redis.call('INCRBY', KEYS[1], ARGV[1])";
+
                 let by = by.to_string();
                 let args: [&[u8]; 5] = [b"EVAL", SCRIPT, b"1", &key, by.as_bytes()];
                 match self.app.redis.call(Command::Eval, &args).await {
@@ -738,6 +810,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("the OS random source works");
+
     bytes
 }
 
@@ -750,7 +823,9 @@ fn uuid_v4() -> String {
     let mut b = random::<16>();
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
+
     let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
+
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 

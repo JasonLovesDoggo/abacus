@@ -97,11 +97,13 @@ pub fn command(out: &mut BytesMut, args: &[&[u8]]) {
     out.extend_from_slice(b"*");
     out.extend_from_slice(n.format(args.len()).as_bytes());
     out.extend_from_slice(b"\r\n");
+
     for arg in args {
         out.extend_from_slice(b"$");
         out.extend_from_slice(n.format(arg.len()).as_bytes());
         out.extend_from_slice(b"\r\n");
         out.extend_from_slice(arg);
+
         out.extend_from_slice(b"\r\n");
     }
 }
@@ -123,6 +125,7 @@ impl Client {
     fn push(&self, kind: Command, waiter: Waiter, args: &[&[u8]]) {
         command(&mut self.out.borrow_mut(), args);
         self.in_flight.borrow_mut().push_back(InFlight { at: Instant::now(), kind, waiter });
+
         self.wake.notify_one();
     }
 
@@ -135,8 +138,10 @@ impl Client {
         if self.full() {
             return Err(Failed);
         }
+
         let (tx, rx) = oneshot::channel();
         self.push(kind, Waiter::One(tx), args);
+
         match rx.await {
             Ok(Ok(Value::Error(_))) | Err(_) => Err(Failed),
             Ok(reply) => reply,
@@ -148,10 +153,13 @@ impl Client {
         if self.full() || commands.is_empty() {
             return Err(Failed);
         }
+
         let (tx, rx) = oneshot::channel();
+
         for args in commands {
             command(&mut self.out.borrow_mut(), args);
         }
+
         let waiter = Waiter::Many(commands.len(), Vec::with_capacity(commands.len()), tx);
         self.in_flight.borrow_mut().push_back(InFlight {
             at: Instant::now(),
@@ -159,6 +167,7 @@ impl Client {
             waiter,
         });
         self.wake.notify_one();
+
         rx.await.unwrap_or(Err(Failed))
     }
 
@@ -167,7 +176,9 @@ impl Client {
         if self.full() {
             return Err(Failed);
         }
+
         let (tx, rx) = oneshot::channel();
+
         {
             let mut hits = self.hits.borrow_mut();
             let mut index = self.hit_index.borrow_mut();
@@ -180,6 +191,7 @@ impl Client {
             }
         }
         self.wake.notify_one();
+
         rx.await.unwrap_or(Err(Failed))
     }
 
@@ -189,7 +201,9 @@ impl Client {
         if hits.is_empty() {
             return;
         }
+
         self.hit_index.borrow_mut().clear();
+
         let mut out = self.out.borrow_mut();
         let mut in_flight = self.in_flight.borrow_mut();
         let mut n = itoa::Buffer::new();
@@ -210,6 +224,7 @@ impl Client {
         self.out.borrow_mut().clear();
         self.hit_index.borrow_mut().clear();
         self.hits.borrow_mut().clear();
+
         for f in self.in_flight.borrow_mut().drain(..) {
             app.metrics.redis(f.kind, f.at.elapsed(), true);
         }
@@ -225,25 +240,32 @@ impl Client {
                     if was_down {
                         app.log.line("redis: reconnected");
                     }
+
                     (backoff, was_down) = (8, false);
                     self.connected.set(true);
+
                     // Time spent connecting doesn't count as a slow reply.
                     let now = Instant::now();
                     self.in_flight.borrow_mut().iter_mut().for_each(|f| f.at = now);
                     self.hits.borrow_mut().iter_mut().for_each(|h| h.at = now);
+
                     let error = self.serve(stream, leftover, &app).await;
                     self.connected.set(false);
+
                     app.log.line(&format!("redis: connection lost: {error}"));
                 }
                 Ok(Err(error)) if !was_down => app.log.line(&format!("redis: cannot connect: {error}")),
                 Err(_) if !was_down => app.log.line("redis: cannot connect: timed out"),
                 _ => {}
             }
+
             if !self.connected.get() {
                 was_down = true;
             }
+
             self.fail_all(&app);
             tokio::time::sleep(Duration::from_millis(backoff)).await;
+
             backoff = (backoff * 2).min(100);
         }
     }
@@ -252,20 +274,25 @@ impl Client {
     async fn connect(&self) -> std::io::Result<(TcpStream, BytesMut)> {
         let mut stream = TcpStream::connect(&self.config.addr).await?;
         stream.set_nodelay(true)?;
+
         let mut hello = BytesMut::new();
         let mut expected = 1;
         let (user, password) = (self.config.username.as_bytes(), self.config.password.as_bytes());
         if !password.is_empty() {
             expected += 1;
+
             if user.is_empty() {
                 command(&mut hello, &[b"AUTH", password]);
             } else {
                 command(&mut hello, &[b"AUTH", user, password]);
             }
         }
+
         command(&mut hello, &[b"SELECT", self.config.db.to_string().as_bytes()]);
         stream.write_all(&hello).await?;
+
         let mut input = BytesMut::new();
+
         while expected > 0 {
             match parse(&mut input) {
                 Ok(Some(Value::Error(e))) => {
@@ -280,6 +307,7 @@ impl Client {
                 Err(e) => return Err(std::io::Error::other(e)),
             }
         }
+
         Ok((stream, input))
     }
 
@@ -287,11 +315,13 @@ impl Client {
         let (mut reader, mut writer) = stream.split();
         let mut writing = BytesMut::new();
         let mut watchdog = tokio::time::interval(REPLY_TIMEOUT / 12);
+
         loop {
             if !writing.has_remaining() {
                 self.encode_hits();
                 std::mem::swap(&mut writing, &mut *self.out.borrow_mut());
             }
+
             tokio::select! {
                 read = reader.read_buf(&mut input) => match read {
                     Ok(0) => return std::io::ErrorKind::UnexpectedEof.into(),
@@ -324,16 +354,19 @@ impl Client {
         let mut in_flight = self.in_flight.borrow_mut();
         if let Some(InFlight { waiter: Waiter::Many(left, values, _), .. }) = in_flight.front_mut() {
             *left -= 1;
+
             if *left > 0 {
                 values.push(value);
                 return;
             }
         }
+
         let Some(InFlight { at, kind, waiter }) = in_flight.pop_front() else {
             return;
         };
         drop(in_flight);
         app.metrics.redis(kind, at.elapsed(), matches!(value, Value::Error(_)));
+
         match waiter {
             Waiter::One(tx) => {
                 let _ = tx.send(Ok(value));
@@ -345,8 +378,10 @@ impl Client {
             Waiter::Hits(key, waiters) => match value {
                 Value::Int(last) => {
                     let first = last - waiters.len() as i64 + 1;
+
                     for (i, tx) in waiters.into_iter().enumerate() {
                         let count = first + i as i64;
+
                         // Published here, not by the request, so subscribers
                         // hear about hits whose client has already left.
                         app.hub.publish(&key, count);
@@ -360,6 +395,7 @@ impl Client {
                     for tx in waiters {
                         hits.push(Hits { key: key.clone(), waiters: vec![tx], at: Instant::now() });
                     }
+
                     self.wake.notify_one();
                 }
                 _ => {}
@@ -375,6 +411,7 @@ fn parse(input: &mut BytesMut) -> Result<Option<Value>, &'static str> {
         return Ok(None);
     };
     let mut reply = input.split_to(end).freeze();
+
     Ok(Some(decode(&mut reply)))
 }
 
@@ -393,6 +430,7 @@ fn reply_end(input: &[u8], from: usize) -> Result<Option<usize>, &'static str> {
         return Ok(None);
     };
     let size = || number(&input[from + 1..line]);
+
     match input[from] {
         b'+' | b'-' | b':' => Ok(Some(line)),
         b'$' => match size()? {
@@ -410,6 +448,7 @@ fn reply_end(input: &[u8], from: usize) -> Result<Option<usize>, &'static str> {
                     None => return Ok(None),
                 }
             }
+
             Ok(Some(at))
         }
         _ => Err("malformed reply"),
@@ -423,7 +462,9 @@ fn decode(reply: &mut Bytes) -> Value {
     let kind = line[0];
     line.advance(1);
     line.truncate(line.len() - 2);
+
     let n = || number(&line).unwrap_or(-1);
+
     match kind {
         b'+' => Value::Bytes(line),
         b'-' => Value::Error(line),
@@ -432,6 +473,7 @@ fn decode(reply: &mut Bytes) -> Value {
         b'$' if n() >= 0 => {
             let body = reply.split_to(n() as usize);
             reply.advance(2);
+
             Value::Bytes(body)
         }
         _ => Value::Nil,
@@ -454,16 +496,20 @@ mod tests {
             Value::Array(vec![bytes(b""), Value::Int(7)]),
             Value::Error(Bytes::from_static(b"ERR no")),
         ];
+
         for split in 0..=wire.len() {
             let (mut input, mut got) = (BytesMut::new(), Vec::new());
             for part in [&wire[..split], &wire[split..]] {
                 input.extend_from_slice(part);
+
                 while let Some(value) = parse(&mut input).unwrap() {
                     got.push(value);
                 }
             }
+
             assert_eq!(got, want, "split at {split}");
         }
+
         assert!(parse(&mut BytesMut::from(&b"?huh\r\n"[..])).is_err());
     }
 }

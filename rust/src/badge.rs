@@ -77,6 +77,7 @@ impl Badges {
             "flat-square" => Look::Square,
             _ => Look::Flat,
         };
+
         let left = if simple { "" } else { params.text.unwrap_or("counter") };
         let right = itoa::Buffer::new().format(count).to_owned();
 
@@ -107,6 +108,7 @@ impl Badges {
         };
         let mut svg = String::with_capacity(1600);
         badge.write(&mut svg).map_err(|e| e.to_string())?;
+
         Ok(svg)
     }
 
@@ -115,9 +117,11 @@ impl Badges {
         if let Some(font) = slot {
             return Ok(font);
         }
+
         // One small leak per face, at most nine for the life of the process.
         let font: &'static Font = Box::leak(Box::new(Font::parse(FACES[face].data)?));
         *slot = Some(font);
+
         Ok(font)
     }
 
@@ -132,16 +136,20 @@ impl Badges {
                     if widths.len() >= MAX_CACHED_WIDTHS {
                         widths.clear();
                     }
+
                     let w = font
                         .advance(scale, c as u32, i == 0)
                         .or_else(|_| font.advance(scale, '?' as u32, false))
                         .unwrap_or(0);
                     widths.insert(key, w);
+
                     w
                 }
             };
+
             total = total.wrapping_add(advance);
         }
+
         total as f64 / 64.0
     }
 }
@@ -184,6 +192,7 @@ impl Badge {
             "\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
              width=\"{total}\" height=\"{height}\">\n"
         )?;
+
         match self.look {
             Look::Flat => w.push_str(
                 "  <linearGradient id=\"smooth\" x2=\"0\" y2=\"100%\">\n    \
@@ -197,6 +206,7 @@ impl Badge {
             ),
             Look::Square => {}
         }
+
         if self.look == Look::Square {
             w.push_str("  <g>\n");
         } else {
@@ -207,6 +217,7 @@ impl Badge {
                  fill=\"#fff\"/>\n  </mask>\n  <g mask=\"url(#round)\">\n"
             )?;
         }
+
         if self.simple {
             writeln!(w, "    <rect width=\"{total}\" height=\"{height}\" fill=\"{color}\"/>")?;
         } else {
@@ -216,33 +227,43 @@ impl Badge {
                  <rect x=\"{left_width}\" width=\"{right_width}\" height=\"{height}\" fill=\"{color}\"/>\n"
             )?;
         }
+
         if self.look != Look::Square {
             writeln!(w, "    <rect width=\"{total}\" height=\"{height}\" fill=\"url(#{gradient})\"/>")?;
         }
+
         write!(
             w,
             "  </g>\n  <g fill=\"{text_color}\" text-anchor=\"middle\" font-family=\"{family}\" \
              font-size=\"{size}\">\n"
         )?;
+
         if self.simple {
             self.text(w, "    ", right_width / 2.0, right)?;
         } else {
             // The blank lines are what the Go template's {{if}} leaves behind.
             w.push_str("    ");
+
             if !left.is_empty() {
                 w.push('\n');
                 self.text(w, "      ", left_width / 2.0, left)?;
+
                 w.push_str("    ");
             }
+
             w.push('\n');
+
             self.text(w, "    ", left_width + right_width / 2.0, right)?;
         }
+
         w.push_str("  </g>\n</svg>\n");
+
         Ok(())
     }
 
     fn text(&self, w: &mut String, indent: &str, x: f64, text: &str) -> std::fmt::Result {
         let y = self.y;
+
         if self.look != Look::Square {
             let shadow = y - 1.0;
             writeln!(
@@ -250,6 +271,7 @@ impl Badge {
                 "{indent}<text x=\"{x}\" y=\"{shadow}\" fill=\"#010101\" fill-opacity=\".3\">{text}</text>"
             )?;
         }
+
         writeln!(w, "{indent}<text x=\"{x}\" y=\"{y}\">{text}</text>")
     }
 }
@@ -261,6 +283,7 @@ fn hex_color(raw: &str) -> Result<String, String> {
                 .into(),
         );
     }
+
     let color = raw.trim();
     let digits = color.strip_prefix('#').unwrap_or(color);
     if matches!(digits.len(), 3 | 6) && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -285,5 +308,6 @@ fn escape(s: &str) -> String {
             c => out.push(c),
         }
     }
+
     out
 }

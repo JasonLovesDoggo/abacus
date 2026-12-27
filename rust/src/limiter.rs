@@ -34,16 +34,20 @@ impl Limiter {
         if clients.len() >= MAX_CLIENTS && !clients.contains_key(&ip) {
             return Decision { limited: false, remaining: LIMIT, reset: now + WINDOW };
         }
+
         let (last, hits) = clients.entry(ip).or_insert((now, 0));
         if *last + WINDOW <= now {
             (*last, *hits) = (now, 0);
         }
+
         let reset = *last + WINDOW;
+
         if *hits >= LIMIT {
             return Decision { limited: true, remaining: 0, reset };
         }
         *hits += 1;
         *last = now;
+
         Decision { limited: false, remaining: LIMIT - *hits, reset }
     }
 
@@ -51,6 +55,7 @@ impl Limiter {
     pub fn sweep(&self, now: i64) {
         let mut clients = self.clients.borrow_mut();
         clients.retain(|_, (last, _)| *last + WINDOW > now);
+
         if clients.capacity() > 4 * clients.len().max(1024) {
             clients.shrink_to_fit();
         }
@@ -65,27 +70,34 @@ mod tests {
     fn window_restarts_after_the_last_allowed_request() {
         let limiter = Limiter::default();
         let ip: IpAddr = "192.0.2.1".parse().unwrap();
+
         for i in 0..LIMIT {
             let d = limiter.check(ip, 100 + i as i64 / 10);
             assert!(!d.limited);
+
             assert_eq!(d.remaining, LIMIT - 1 - i);
         }
+
         // The last allowed request was at 102, so it stays shut until 112.
         assert!(limiter.check(ip, 111).limited);
         assert_eq!(limiter.check(ip, 111).reset, 112);
         assert!(!limiter.check(ip, 112).limited);
+
         assert!(!limiter.check("192.0.2.2".parse().unwrap(), 111).limited);
     }
 
     #[test]
     fn idle_clients_are_forgotten() {
         let limiter = Limiter::default();
+
         for i in 0..1000u32 {
             limiter.check(IpAddr::from(i.to_be_bytes()), 100);
         }
+
         limiter.sweep(109);
         assert_eq!(limiter.clients.borrow().len(), 1000);
         limiter.sweep(110);
+
         assert_eq!(limiter.clients.borrow().len(), 0);
     }
 }

@@ -8,23 +8,30 @@ pub fn duration(d: Duration) -> String {
     if ns == 0 {
         return "0s".into();
     }
+
     let fraction = |n: u128, unit: u128| {
         let (whole, rest) = (n / unit, n % unit);
         if rest == 0 {
             return whole.to_string();
         }
+
         let digits = unit.ilog10() as usize;
+
         format!("{whole}.{}", format!("{rest:0digits$}").trim_end_matches('0'))
     };
+
     if ns < 1_000 {
         return format!("{ns}ns");
     }
+
     if ns < 1_000_000 {
         return format!("{}µs", fraction(ns, 1_000));
     }
+
     if ns < 1_000_000_000 {
         return format!("{}ms", fraction(ns, 1_000_000));
     }
+
     let minutes = ns / 60_000_000_000;
     let seconds = fraction(ns % 60_000_000_000, 1_000_000_000);
     match (minutes / 60, minutes % 60) {
@@ -42,6 +49,7 @@ pub fn atoi(s: &str) -> Option<i64> {
 /// Appends `s` as a JSON string, escaping <, > and & like encoding/json.
 pub fn json_string(out: &mut Vec<u8>, s: &str) {
     out.push(b'"');
+
     for c in s.chars() {
         match c {
             '"' => out.extend_from_slice(b"\\\""),
@@ -55,6 +63,7 @@ pub fn json_string(out: &mut Vec<u8>, s: &str) {
             c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
         }
     }
+
     out.push(b'"');
 }
 
@@ -73,6 +82,7 @@ pub fn js_escape(s: &str) -> String {
             c => out.push(c),
         }
     }
+
     out
 }
 
@@ -100,6 +110,7 @@ mod tests {
         let mut out = Vec::new();
         json_string(&mut out, "a<b>\"\\\n&");
         assert_eq!(out, br#""a\u003cb\u003e\"\\\n\u0026""#);
+
         assert_eq!(js_escape("a<b'\"=\n"), r#"a\u003Cb\'\"\u003D\u000A"#);
     }
 }

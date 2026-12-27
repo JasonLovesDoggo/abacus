@@ -49,6 +49,7 @@ pub fn frame(value: i64) -> Bytes {
     out.extend_from_slice(b"data: {\"value\":");
     out.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
     out.extend_from_slice(b"}\n\n");
+
     out.freeze()
 }
 
@@ -70,8 +71,10 @@ impl Hub {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         self.clients.set(self.clients.get() + 1);
+
         let queue = Rc::new(RefCell::new(Queue::default()));
         self.keys.borrow_mut().entry(key.clone()).or_default().insert(id, queue.clone());
+
         Subscription { hub: self.clone(), key, id, queue }
     }
 
@@ -79,18 +82,22 @@ impl Hub {
         if self.clients.get() == 0 {
             return;
         }
+
         let keys = self.keys.borrow();
         let Some(subscribers) = keys.get(key) else {
             return;
         };
         let frame = frame(value);
+
         for queue in subscribers.values() {
             let mut queue = queue.borrow_mut();
             if queue.frames.len() >= MAX_BEHIND {
                 self.skipped.set(self.skipped.get() + queue.frames.len() as u64);
                 queue.frames.clear();
             }
+
             queue.frames.push_back(frame.clone());
+
             queue.wake();
         }
     }
@@ -101,6 +108,7 @@ impl Hub {
             for queue in subscribers.values() {
                 let mut queue = queue.borrow_mut();
                 queue.closed = true;
+
                 queue.wake();
             }
         }
@@ -134,6 +142,7 @@ impl Subscription {
             _ => {
                 let mut all = BytesMut::new();
                 queue.frames.drain(..).for_each(|f| all.extend_from_slice(&f));
+
                 Poll::Ready(Some(all.freeze()))
             }
         }
@@ -146,6 +155,7 @@ impl Drop for Subscription {
         let mut keys = self.hub.keys.borrow_mut();
         if let Some(subscribers) = keys.get_mut(&self.key) {
             subscribers.remove(&self.id);
+
             if subscribers.is_empty() {
                 keys.remove(&self.key);
             }

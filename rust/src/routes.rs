@@ -25,14 +25,17 @@ pub fn find<'a>(method: &str, path: &'a str) -> Match<'a> {
         "POST" => &[],
         _ => return Match::None,
     };
+
     for (route, name) in fixed {
         if path == *route {
             return Match::Route(*name, "", "");
         }
+
         if path.strip_suffix('/') == Some(route) {
             return Match::Redirect(route.to_string());
         }
     }
+
     if method == "HEAD" {
         return Match::None;
     }
@@ -40,6 +43,7 @@ pub fn find<'a>(method: &str, path: &'a str) -> Match<'a> {
     let Some((action, rest)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) else {
         return if path == "/create" { Match::Redirect("/create/".into()) } else { Match::None };
     };
+
     match (method, action) {
         ("GET", "get") => counter(path, rest, Route::Get, Route::GetShield),
         ("GET", "hit") => counter(path, rest, Route::Hit, Route::HitShield),
@@ -60,9 +64,11 @@ fn counter<'a>(path: &'a str, rest: &'a str, plain: Route, shield: Route) -> Mat
     let Some((namespace, rest)) = rest.split_once('/') else {
         return Match::None;
     };
+
     if rest.is_empty() {
         return Match::Redirect(path[..path.len() - 1].to_string());
     }
+
     match rest.split_once('/') {
         None => Match::Route(plain, namespace, rest),
         Some((key, "shield")) => Match::Route(shield, namespace, key),
@@ -85,6 +91,7 @@ pub fn percent_decode(s: &str, plus_is_space: bool) -> Option<Cow<'_, str>> {
     if !s.bytes().any(|b| b == b'%' || (plus_is_space && b == b'+')) {
         return Some(Cow::Borrowed(s));
     }
+
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
     while let Some(b) = bytes.next() {
@@ -97,6 +104,7 @@ pub fn percent_decode(s: &str, plus_is_space: bool) -> Option<Cow<'_, str>> {
             b => b,
         });
     }
+
     Some(Cow::Owned(match String::from_utf8(out) {
         Ok(s) => s,
         Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
@@ -110,6 +118,7 @@ pub fn query<'a>(raw: &'a str, name: &str) -> Option<Cow<'a, str>> {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let key = percent_decode(key, true)?;
         let value = percent_decode(value, true)?;
+
         (key == name).then_some(value)
     })
 }
@@ -124,5 +133,6 @@ pub fn encode_path(path: &str) -> String {
             out.push_str(&format!("%{b:02X}"));
         }
     }
+
     out
 }
