@@ -43,7 +43,9 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 	if v.TotalClients[key] == nil {
 		v.TotalClients[key] = make(map[chan int]bool)
 	}
+
 	v.TotalClients[key][client] = true
+
 	return client
 }
 
@@ -52,11 +54,14 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 func (v *ValueEvent) Unsubscribe(key string, client chan int) {
 	v.Mu.Lock()
 	defer v.Mu.Unlock()
+
 	if !v.TotalClients[key][client] {
 		return
 	}
+
 	delete(v.TotalClients[key], client)
 	close(client)
+
 	if len(v.TotalClients[key]) == 0 {
 		delete(v.TotalClients, key)
 	}
@@ -78,6 +83,7 @@ func (v *ValueEvent) listen() {
 			}
 		}
 		v.Mu.RUnlock()
+
 		for _, client := range slow {
 			v.Unsubscribe(keyValue.Key, client)
 		}
