@@ -58,6 +58,7 @@ func hit(c *gin.Context) (int64, bool) {
 	if dbKey == "" {
 		return 0, false
 	}
+
 	var value *redis.IntCmd
 	err := batcher.Do(func(p redis.Pipeliner) {
 		value = p.Incr(ctx, dbKey)
@@ -67,7 +68,9 @@ func hit(c *gin.Context) (int64, bool) {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return 0, false
 	}
+
 	utils.ValueEventServer.Send(dbKey, int(value.Val()))
+
 	return value.Val(), true
 }
 
@@ -102,6 +105,7 @@ func readCounter(dbKey string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+
 	return value.Int64()
 }
 
