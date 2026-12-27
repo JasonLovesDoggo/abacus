@@ -80,6 +80,7 @@ func TestInitSentryDoesNotWaitForSentry(t *testing.T) {
 
 	begin := time.Now()
 	initSentry()
+
 	took := time.Since(begin)
 	close(started)
 	assert.Less(t, took, 2*time.Second, "initSentry waited for Sentry to answer")
