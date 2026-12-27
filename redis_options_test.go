@@ -19,10 +19,13 @@ func pingWithDialer(dial func(context.Context) error) (time.Duration, error) {
 	opts.Addr = "192.0.2.1:6379"
 	opts.MinIdleConns = 0 // only the command's own dial
 	opts.Dialer = func(ctx context.Context, _, _ string) (net.Conn, error) { return nil, dial(ctx) }
+
 	client := redis.NewClient(opts)
 	defer client.Close()
+
 	start := time.Now()
 	err := client.Ping(context.Background()).Err()
+
 	return time.Since(start), err
 }
 
