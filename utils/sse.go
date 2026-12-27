@@ -36,14 +36,18 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 	client := make(chan int, 100)
 	v.Mu.Lock()
 	defer v.Mu.Unlock()
+
 	if v.closed {
 		close(client)
 		return client
 	}
+
 	if v.TotalClients[key] == nil {
 		v.TotalClients[key] = make(map[chan int]bool)
 	}
+
 	v.TotalClients[key][client] = true
+
 	return client
 }
 
@@ -52,11 +56,14 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 func (v *ValueEvent) Unsubscribe(key string, client chan int) {
 	v.Mu.Lock()
 	defer v.Mu.Unlock()
+
 	if !v.TotalClients[key][client] {
 		return
 	}
+
 	delete(v.TotalClients[key], client)
 	close(client)
+
 	if len(v.TotalClients[key]) == 0 {
 		delete(v.TotalClients, key)
 	}
@@ -78,6 +85,7 @@ func (v *ValueEvent) listen() {
 			}
 		}
 		v.Mu.RUnlock()
+
 		for _, client := range slow {
 			v.Unsubscribe(keyValue.Key, client)
 		}
@@ -117,8 +125,10 @@ func SetStream(dbKey string, newValue int) {
 func CloseAllStreams() {
 	ValueEventServer.Mu.Lock()
 	ValueEventServer.closed = true
+
 	keys := slices.Collect(maps.Keys(ValueEventServer.TotalClients))
 	ValueEventServer.Mu.Unlock()
+
 	for _, key := range keys {
 		CloseStream(key)
 	}
@@ -128,6 +138,7 @@ func CloseStream(dbKey string) {
 	ValueEventServer.Mu.Lock()
 	clients := ValueEventServer.TotalClients[dbKey]
 	delete(ValueEventServer.TotalClients, dbKey)
+
 	for clientChan := range clients {
 		close(clientChan)
 	}
