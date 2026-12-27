@@ -25,9 +25,11 @@ pub struct Delayed {
 pub fn unsubscribe(mut a: App, mut s: Client, stream: u32) {
     for i in 0..s.subscriptions.len() {
         if s.subscriptions[i].call.stream != stream { continue }
+
         let sub = s.subscriptions.swap_remove(i) catch { std.NotFound {} => return }
         access(mut a, sub.call, 200)
         a.hub.count -= 1
+
         if a.hub.keys.index_of_str_opt(sub.call.key) is .Some(k) {
             let groups = a.hub.keys.values_view_mut()
             for j in 0..groups[k].len() {
@@ -36,14 +38,17 @@ pub fn unsubscribe(mut a: App, mut s: Client, stream: u32) {
                     break
                 }
             }
+
             if groups[k].is_empty() { let _ = a.hub.keys.remove(sub.call.key) }
         }
+
         for j in 0..s.delayed.len() {
             if s.delayed[j].stream == stream {
                 let _ = s.delayed.swap_remove(j) ?? Delayed { stream: 0, n: 0 }
                 break
             }
         }
+
         return
     }
 }
@@ -78,7 +83,9 @@ pub fn subscribe(mut a: App, mut s: Client, move c: Call, initial: Option<i64>) 
         let _ = respond(mut a, mut s, c, error(503, "Too many subscribers"))
         return
     }
+
     if !respond(mut a, mut s, c, Reply { live: true }) { return }
+
     let i = a.hub.keys.ensure_str(c.key, [])
     a.hub.keys.push_at(i, Address { client: s.id, stream: c.stream })
     a.hub.count += 1
@@ -95,9 +102,11 @@ priv fn defer_event(mut skipped: u64, mut s: Client, stream: u32, n: i64) {
         if s.delayed[i].stream == stream {
             s.delayed[i].n = n
             skipped += 1
+
             return
         }
     }
+
     s.delayed.push(Delayed { stream, n })
 }
 
@@ -116,6 +125,7 @@ pub fn catch_up(mut s: Client) {
 
 pub fn publish(mut a: App, mut clients: Map<u64, Client>, key: str, n: i64) {
     if a.hub.count == 0 { return }
+
     let .Some(group) = a.hub.keys.index_of_str_opt(key) else { return }
     let data = event(n)
     let groups = a.hub.keys.values_view()
@@ -126,8 +136,10 @@ pub fn publish(mut a: App, mut clients: Map<u64, Client>, key: str, n: i64) {
             defer_event(mut a.hub.skipped, mut sockets[i], addr.stream, n)
             continue
         }
+
         if !sockets[i].delayed.is_empty() { catch_up(mut sockets[i]) }
         send_event(mut sockets[i], addr.stream, data, false)
+
         if !sockets[i].scheduled {
             sockets[i].scheduled = true
             a.dirty.push(addr.client)
@@ -137,6 +149,7 @@ pub fn publish(mut a: App, mut clients: Map<u64, Client>, key: str, n: i64) {
 
 pub fn close_key(mut a: App, mut clients: Map<u64, Client>, key: str) {
     let .Some(group) = a.hub.keys.remove(key) else { return }
+
     for addr in group {
         let .Some(i) = clients.index_of_opt(addr.client) else { continue }
         let sockets = clients.values_view_mut()

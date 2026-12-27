@@ -79,28 +79,37 @@ pub fn enqueue(mut db: Database, mut m: Metrics, move c: Call, mode: BatchMode) 
     let size = call_size(c)
     db.bytes += size
     db.waiting += 1
+
     let group: Option<u64> = .None
+
     if kind == HIT && !single {
         group = db.hits.get_cloned_str(c.key)
     } else {
         // A read, create or owner operation must stay between the hits around it.
         let _ = db.hits.remove(c.key)
+
         if kind == GET && cache { group = db.gets.get_cloned_str(c.key) }
     }
+
     if group is .Some(id) {
         if db.jobs.index_of_opt(id) is .Some(i) {
             let jobs = db.jobs.values_view_mut()
             jobs[i].size += size
             jobs[i].calls.push(move c)
             if kind == GET { m.hits += 1 }
+
             return
         }
     }
+
     if kind == HIT && !single { db.hits.insert(c.key.clone(), db.next) }
+
     if kind == GET {
         m.misses += 1
+
         if cache { db.gets.insert(c.key.clone(), db.next) }
     }
+
     let j = Job { kind, at: c.start, key: c.key.clone(), size }
     j.calls = db.calls.pop() ?? Vec.with_capacity(1)
     j.replies = db.answers.pop() ?? Vec.with_capacity(2)
@@ -115,9 +124,11 @@ pub fn call_size(c: Call) -> u64 {
 
 pub fn save(mut a: App) {
     if !ready(a.db) || a.db.jobs.len() >= MAX_WAITERS { return }
+
     let total: u64 = 0
     for n in a.metrics.pending { total += n }
     if total == 0 { return }
+
     let counts = std.mem.replace(mut a.metrics.pending, Vec.filled(18, 0))
     a.db.jobs.insert(a.db.next, Job { kind: SAVE, at: a.now, counts: move counts })
     a.db.next += 1
@@ -127,6 +138,7 @@ pub fn command(mut out: std.bytes.Bytes, args: Vec<str>) {
     out.push_byte('*')
     out.push_u64(args.len())
     out.push_str("\r\n")
+
     for arg in args {
         out.push_byte('$')
         out.push_u64(arg.len())
@@ -174,9 +186,12 @@ priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
                 total += n
             }
         }
+
         command(mut out, ["INCRBY", "stats:Total", "$total"])
+
         return
     }
+
     if j.kind == HIT {
         out.push_str("*3\r\n$6\r\nINCRBY\r\n")
         bulk(mut out, j.key)
@@ -201,6 +216,7 @@ priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
         j.expected = 5
     } else {
         let admin = "A:${j.key[2..j.key.len()]}"
+
         if j.kind == INFO {
             command(mut out, ["GET", j.key.clone()])
             command(mut out, ["EXISTS", move admin])
@@ -219,6 +235,7 @@ priv fn encode_job(mut out: std.bytes.Bytes, mut j: Job) {
 
 pub fn encode_jobs(mut db: Database) {
     if !ready(db) || db.sent == db.next || !db.tx.is_empty() { return }
+
     while db.sent < db.next && db.tx.len() < 262144 {
         let .Some(slot) = db.jobs.index_of_opt(db.sent) else { break }
         let jobs = db.jobs.values_view_mut()
@@ -233,6 +250,7 @@ pub fn dequeue(mut db: Database) -> Option<Job> {
     db.first += 1
     db.waiting -= j.calls.len()
     db.bytes -= j.size
+
     if j.kind == GET { let _ = db.gets.remove(j.key) }
     .Some(move j)
 }
@@ -248,19 +266,23 @@ pub fn failure(kind: u64) -> Reply {
 pub fn info(key: str, replies: Vec<Answer>) -> Reply {
     let ttl = replies[2].number
     if !replies[2].numeric || !replies[1].numeric { return error(500, GET_ERROR) }
+
     let exists = ttl != -2
     let n = if exists { integer(replies[0].text) ?? 0 } else { -1 }
     let seconds = if ttl < 0 { "${ttl}e-09" } else { "$ttl" }
     let text = if ttl < 0 { "${ttl}ns" } else { duration(ttl.to_u64().wrapping_mul(1_000_000_000)) }
     let genuine = replies[1].number == 0
+
     Reply { body: "{\"exists\":$exists,\"expires_in\":$seconds,\"expires_str\":\"$text\",\"full_key\":${quote(key)},\"is_genuine\":$genuine,\"value\":$n}" }
 }
 
 priv fn field(text: str, key: str) -> str {
     let prefix = "$key:"
+
     for line in text.lines() {
         if line.starts_with(prefix) { return quote(line[prefix.len()..line.len()].trim()) }
     }
+
     "\"\""
 }
 

@@ -57,10 +57,12 @@ def sample(binary, scenario):
         child.returncode = os.waitstatus_to_exitcode(status)
         if child.returncode:
             raise SystemExit(child.returncode)
+
         stream.seek(0)
         total, allocations, rss = map(int, stream.read().split())
         if scenario != "load" and (total == 0 or allocations):
             raise RuntimeError((scenario, total, allocations))
+
         return (usage.ru_utime + usage.ru_stime) * 1e6 / RUNS[scenario], rss // 1024 or usage.ru_maxrss
 
 
@@ -68,19 +70,24 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "workspace.blood").write_text('Workspace { members: ["timing", "badge"], toolchain: "0.0.23" }')
+
         for member in ["timing", "badge"]:
             (work / member).mkdir()
+
         for path in HERE.glob("*.blood"):
             if not path.name.endswith("_tests.blood"):
                 shutil.copyfile(path, work / "badge" / path.name)
+
         (work / "timing/package.blood").write_text('Package { name: "timing", entry: "timing.main", deps: [Dep { name: "badge", caps: [] }] }')
         (work / "timing/main.blood").write_text(PROGRAM)
         binary = work / "run"
         subprocess.run(["blood", "build", "timing.main", "-o", binary], cwd=work, check=True)
         values = {key: [] for key in RUNS}
+
         for i in range(ROUNDS):
             for key in (RUNS if i % 2 == 0 else reversed(RUNS)):
                 values[key].append(sample(binary, key))
+
         for key, rows in values.items():
             cpu, rss = zip(*rows)
             print(f"{key:7} CPU us/op {min(cpu):.3f}–{max(cpu):.3f} median {median(cpu):.3f}, "

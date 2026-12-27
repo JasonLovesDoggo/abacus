@@ -6,8 +6,10 @@ priv fn tick(mut a: App) needs { std.sys.Clock } {
     if sec != a.second {
         a.second = sec
         a.date = http.format_date(wall)
+
         let text = std.time.format_rfc3339(wall)
         let date = text[0..10].clone().replace("-", "/")
+
         a.stamp = "[GIN] $date - ${text[11..19]} | "
     }
 }
@@ -26,6 +28,7 @@ priv fn sweep(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.Polle
     a.cache.retain { _, entry => entry.expires >= now }
     a.metrics.evicted += before - a.cache.len()
     a.clients.retain { _, w => w.reset > sec }
+
     let dead: Vec<u64> = []
     for s in clients.values_view() {
         let idle = s.subscriptions.is_empty() && now > s.last + 90000000000
@@ -34,6 +37,7 @@ priv fn sweep(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.Polle
             dead.push(s.id)
         }
     }
+
     for id in dead { drop_client(mut a, mut clients, mut poll, id) }
 }
 
@@ -47,10 +51,12 @@ priv fn drain(mut a: App, mut clients: Map<u64, Client>) {
     for socket in mut sockets {
         socket.closing = true
         goaway(mut socket)
+
         while !socket.subscriptions.is_empty() {
             let stream = socket.subscriptions[0].call.stream
             end_stream(mut a, mut socket, stream)
         }
+
         schedule(mut a, mut socket)
     }
 }
@@ -65,37 +71,47 @@ priv fn run(mut a: App, mut poll: std.sys.Poller, public: i32, private: i32, sig
     let next_save = a.start + 1000000000
     let next_flush = a.start
     let stop: u64 = 0
+
     if !watch(mut poll, public, 1, .Add, false) || !watch(mut poll, private, 2, .Add, false) {
         fail std.sys.io(.Invalid, "register listeners")
     }
+
     if std.sys.Signals.poll_fd(signals) is .Some(fd) {
         std.sys.Poll.register_fd(mut poll, fd, std.sys.Token { raw: 4 }, std.sys.Interest.of(.Readable))?
     }
+
     if !dial(mut a.db, mut poll, a.now) { disconnect(mut a, mut clients, mut poll) }
+
     loop {
         let timeout: u64 = if a.dirty.is_empty() { 50_000_000 } else { 0 }
         let _ = std.sys.Poll.wait(mut poll, mut events, .Some(timeout))?
         a.now = std.perf.now_ns()
+
         if a.now >= next_flush {
             tick(mut a)
             flush_log(mut a)
             next_flush = a.now + 50_000_000
         }
+
         if a.now >= next_save {
             save(mut a)
             sweep(mut a, mut clients, mut poll)
             next_save = a.now + 1_000_000_000
         }
+
         if pause > 0 && a.now >= pause && !a.draining {
             let _ = watch(mut poll, public, 1, .Add, false)
             let _ = watch(mut poll, private, 2, .Add, false)
             pause = 0
         }
+
         a.metrics.sockets = clients.len()
+
         for ev in events {
             let id = ev.token.raw
             if id == 4 {
                 let _ = std.sys.Signals.try_recv(signals)?
+
                 if !a.draining {
                     stop = a.now + 5_000_000_000
                     std.sys.Poll.deregister(mut poll, public) ?? ()
@@ -118,13 +134,17 @@ priv fn run(mut a: App, mut poll: std.sys.Poller, public: i32, private: i32, sig
                 client_event(mut a, mut sockets[i], ev)
             }
         }
+
         flush_clients(mut a, mut clients, mut poll)
         if !drive_db(mut a, mut poll) { disconnect(mut a, mut clients, mut poll) }
         if a.log.len() >= 32768 { flush_log(mut a) }
+
         if a.draining && (a.now >= stop || (clients.is_empty() && a.db.jobs.is_empty())) { break }
     }
+
     flush_log(mut a)
     if a.db.fd >= 0 { close_fd(mut poll, a.db.fd) }
+
     for s in clients.values_view() { close_fd(mut poll, s.fd) }
 }
 
@@ -140,11 +160,13 @@ priv fn start() needs { std.sys.Env, std.sys.Dns, std.sys.Net, std.sys.Poll, std
     let signals = std.sys.Signals.open([.Int, .Term])?
     std.os.fcntl_nonblocking(1, true) ?? ()
     std.sys.Stdio.eprintln("listening on port $port, metrics at $metrics")
+
     let result = try run(mut a, mut poll, public, private, signals)
     std.sys.Signals.close(move signals) ?? ()
     close_fd(mut poll, public)
     close_fd(mut poll, private)
     std.sys.Poll.close(mut poll) ?? ()
+
     if result is .Err(e) { fail e }
 }
 

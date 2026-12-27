@@ -31,7 +31,9 @@ def wait(fn, timeout=5):
                 return
         except (OSError, redis.RedisError, http.client.HTTPException):
             pass
+
         time.sleep(0.03)
+
     raise AssertionError(f"timeout waiting for {fn}")
 
 
@@ -48,11 +50,13 @@ class Valkey:
         subprocess.run([ENGINE, "run", "--name", self.name, "--cpus=1.5", "--network", "bridge", "-d",
                         "-p", f"{HOST}:{self.port}:6379", IMAGE, "valkey-server",
                         "--save", "", "--appendonly", "no"], check=True, stdout=subprocess.DEVNULL)
+
         try:
             wait(self.conn.ping)
         except BaseException:
             self.command("rm", "-f")
             raise
+
         return self
 
     def __exit__(self, *args):
@@ -65,6 +69,7 @@ class Server:
         self.metrics = port()
         while self.metrics == self.port:
             self.metrics = port()
+
         self.addr = f"{HOST}:{self.port}"
         env = dict(PATH=os.environ["PATH"], PORT=str(self.port), METRICS_ADDR=f"{HOST}:{self.metrics}",
                    SENTRY_ENABLED="false", PPROF_ENABLED="false", REDIS_HOST=HOST,
@@ -73,6 +78,7 @@ class Server:
         self.proc = subprocess.Popen(
             [str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             preexec_fn=(lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))) if limit else None)
+
         try:
             wait(self.started)
         except BaseException:
@@ -87,6 +93,7 @@ class Server:
         with contextlib.closing(http.client.HTTPConnection(HOST, self.metrics if metrics else self.port, timeout=6)) as c:
             c.request(method, path, headers=headers)
             r = c.getresponse()
+
             return r.status, r.read(), dict(r.getheaders())
 
     def metric(self, name):
@@ -99,12 +106,14 @@ class Server:
     def stop(self):
         if self.proc.poll() is None:
             self.proc.terminate()
+
             try:
                 self.proc.wait(8)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
                 raise
+
         assert self.proc.returncode == 0 or getattr(self, "killed_after_sample", False), f"server exit {self.proc.returncode}"
 
     def __enter__(self):

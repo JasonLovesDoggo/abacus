@@ -23,6 +23,7 @@ priv fn read_socket(fd: i32, mut rx: std.bytes.Bytes, size: u64) -> bool needs {
     let f = std.os.from_raw(fd)
     let ok = try { std.sys.Net.recv_upto(f, mut rx, size)? > 0 } catch { e => e.kind is .WouldBlock }
     let _ = std.os.into_raw(move f)
+
     ok
 }
 
@@ -34,13 +35,17 @@ priv fn flush(mut poll: std.sys.Poller, fd: i32, id: u64, mut tx: std.bytes.Byte
             tx.consume(n)
             true
         } catch { e => e.kind is .WouldBlock }
+
         let _ = std.os.into_raw(move f)
+
         if !ok { return false }
     }
+
     if writing == tx.is_empty() {
         writing = !writing
         return watch(mut poll, fd, id, .Modify, writing)
     }
+
     true
 }
 
@@ -60,6 +65,7 @@ pub fn accept_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.s
         let raw: i32 = try {
             std.os.into_raw(std.sys.Net.accept_nonblocking(f)?)
         } catch { e => if e.kind is .WouldBlock { -1 } else { -2 } }
+
         let _ = std.os.into_raw(move f)
         if raw < 0 { return raw == -1 }
         serial += 1
@@ -67,19 +73,23 @@ pub fn accept_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.s
             close_fd(mut poll, raw)
             return false
         }
+
         clients.insert(serial, Client {
             fd: raw, id: serial, peer: peer(raw), metrics, opened: a.now, last: a.now,
         })
     }
+
     true
 }
 
 pub fn drop_client(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sys.Poller, id: u64) needs { std.sys.Poll, std.sys.Net } {
     let .Some(s) = clients.remove(id) else { return }
+
     while !s.subscriptions.is_empty() {
         let stream = s.subscriptions[0].call.stream
         unsubscribe(mut a, mut s, stream)
     }
+
     close_fd(mut poll, s.fd)
 }
 
@@ -94,6 +104,7 @@ pub fn client_event(mut a: App, mut s: Client, ev: std.sys.PollEvent) needs { st
             receive(mut a, mut s)
         }
     }
+
     schedule(mut a, mut s)
 }
 
@@ -102,19 +113,24 @@ priv fn drive_client(mut a: App, mut s: Client, mut poll: std.sys.Poller) -> boo
     if s.broken { return false }
     if !s.rx.is_empty() && s.h2.is_empty() && s.pending == 0 { receive(mut a, mut s) }
     if s.broken || !flush(mut poll, s.fd, s.id, mut s.tx, mut s.writing) { return false }
+
     if s.tx.is_empty() {
         if s.closing && s.pending == 0 { return false }
         s.blocked = 0
+
         if !s.delayed.is_empty() {
             catch_up(mut s)
+
             if !s.tx.is_empty() { schedule(mut a, mut s) }
         }
+
         if !s.closing && !s.rx.is_empty() && s.pending == 0 && s.scan == 0 && s.detected && s.h2.is_empty() {
             schedule(mut a, mut s)
         }
     } else if s.blocked == 0 {
         s.blocked = a.now
     }
+
     true
 }
 
@@ -126,6 +142,7 @@ pub fn flush_clients(mut a: App, mut clients: Map<u64, Client>, mut poll: std.sy
         let sockets = clients.values_view_mut()
         if !drive_client(mut a, mut sockets[i], mut poll) { drop_client(mut a, mut clients, mut poll, id) }
     }
+
     if n == a.dirty.len() { a.dirty.clear() }
     else { a.dirty = a.dirty.slice(n, a.dirty.len()) }
 }
@@ -139,6 +156,7 @@ pub fn dial(mut db: Database, mut poll: std.sys.Poller, now: u64) -> bool needs 
             db.connecting = true
         },
     }
+
     db.auth_left = db.handshake
     db.deadline = now + 1_200_000_000
     db.tx.push_bytes(db.hello)
@@ -148,6 +166,7 @@ pub fn dial(mut db: Database, mut poll: std.sys.Poller, now: u64) -> bool needs 
 
 pub fn db_event(mut a: App, mut clients: Map<u64, Client>, ev: std.sys.PollEvent) -> bool needs { std.sys.Net } {
     if a.db.fd < 0 { return true }
+
     if a.db.connecting {
         let f = std.os.from_raw(a.db.fd)
         let ok = try { std.sys.Net.connect_finish(f)?; true } catch { std.sys.IoError { .. } => false }
@@ -155,9 +174,11 @@ pub fn db_event(mut a: App, mut clients: Map<u64, Client>, ev: std.sys.PollEvent
         if !ok { return false }
         a.db.connecting = false
     }
+
     if ev.readable {
         if !read_socket(a.db.fd, mut a.db.rx, 65536) || !read_replies(mut a, mut clients) { return false }
     }
+
     !ev.hangup && !ev.error
 }
 
@@ -166,11 +187,14 @@ pub fn drive_db(mut a: App, mut poll: std.sys.Poller) -> bool needs { std.sys.Ne
         if a.now < a.db.deadline { return true }
         return dial(mut a.db, mut poll, a.now)
     }
+
     if !ready(a.db) && a.now > a.db.deadline { return false }
     if a.db.connecting { return true }
+
     if ready(a.db) {
         if a.db.jobs.get_view(a.db.first) is .Some(j) && a.now > j.at + 1_500_000_000 { return false }
         encode_jobs(mut a.db)
     }
+
     flush(mut poll, a.db.fd, 3, mut a.db.tx, mut a.db.writable)
 }

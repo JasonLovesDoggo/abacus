@@ -2,6 +2,7 @@ namespace abacus
 
 test "arbitrary query bytes, names and numbers" (seed: u64) {
     let rng = std.rand.seeded(seed)
+
     for _ in 0..128 {
         let bytes = std.bytes.Bytes.new()
         let encoded = std.bytes.Bytes.new()
@@ -11,11 +12,14 @@ test "arbitrary query bytes, names and numbers" (seed: u64) {
             encoded.push_byte('%')
             encoded.push_hex(b, 2, .Upper)
         }
+
         let raw = encoded.to_str()?
         let .Some(decoded) = query_bytes("text=%zz&text=$raw", "text") else { assert false; return }
         assert std.bytes.eq(bytes, decoded)
+
         let path = std.text.from_utf8_lossy(bytes)
         assert decode(escaped_path(path), false) == .Some(path.clone())
+
         let _ = route("GET", "/hit/$path")
         let _ = route("POST", "/create/$path/")
         let _ = query(path, "callback")
@@ -23,6 +27,7 @@ test "arbitrary query bytes, names and numbers" (seed: u64) {
         let _ = ttl_ns(path)
         let _ = validate("key", path)
         let n = rng.below(std.u64.MAX).to_i64()
+
         assert integer("$n") == .Some(n)
     }
 }
@@ -30,10 +35,12 @@ test "arbitrary query bytes, names and numbers" (seed: u64) {
 test "a refusal never extends the last allowed request" {
     let clients = std.SecureMap.with_key<str, Window>(std.crypto.SipKey.from_bytes([0; 16]))
     let c = Call { ip: "127.0.0.1" }
+
     for i in 0..30 {
         assert !limit(mut clients, mut c, 100 + i.to_i64())
         assert c.remaining == 29 - i
     }
+
     assert limit(mut clients, mut c, 135)
     assert c.retry == 4
     assert !limit(mut clients, mut c, 139)
@@ -42,11 +49,13 @@ test "a refusal never extends the last allowed request" {
 
 test "HTTP head and RESP decoder tolerate arbitrary fragments" (seed: u64) {
     let rng = std.rand.seeded(seed)
+
     for _ in 0..64 {
         let b = std.bytes.Bytes.new()
         b.push_str("GET /hit/key/abc?x=")
         for _ in 0..rng.below(100) { b.push_byte(rng.below(256).to_u8()) }
         b.push_str(" HTTP/1.1\r\nHost: test\r\n\r\n")
+
         let scan: u64 = 0
         let _ = http.next_head(b, mut scan, http.ConnLimits {})
         let d = redis.Decoder.with_limits(redis.Limits { max_depth: 4, max_aggregate_len: 32, max_bulk_len: 4096 })

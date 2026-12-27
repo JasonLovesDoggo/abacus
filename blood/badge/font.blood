@@ -49,9 +49,11 @@ priv fn table(d: [u8], tag: str, minimum: u64) -> Span fails { Error } {
             let at = long_word(d, pos + 8)
             let size = long_word(d, pos + 12)
             if size < minimum || at + size > d.len() { fail Error { text: "invalid $tag table" } }
+
             return Span { at, end: at + size }
         }
     }
+
     if minimum != 0 { fail Error { text: "missing $tag table" } }
     Span {}
 }
@@ -60,6 +62,7 @@ priv fn table(d: [u8], tag: str, minimum: u64) -> Span fails { Error } {
 // segment arrays in place, including idRangeOffset relative to its own word.
 priv fn parse_font(move d: Vec<u8>) -> Font fails { Error } {
     if d.len() < 12 || 12 + word(d, 4) * 16 > d.len() { fail Error { text: "bad font directory" } }
+
     let head = table(d, "head", 54)?.at
     let hhea = table(d, "hhea", 36)?.at
     let maxp = table(d, "maxp", 26)?.at
@@ -73,13 +76,16 @@ priv fn parse_font(move d: Vec<u8>) -> Font fails { Error } {
             cmap = base + long_word(d, pos + 4)
             break
         }
+
         if id == 0x30000 || id == 0x30001 || id == 0x3000a {
             cmap = base + long_word(d, pos + 4)
         }
     }
+
     if cmap == 0 || (word(d, cmap) != 4 && word(d, cmap) != 12) || word(d, head + 18) == 0 {
         fail Error { text: "unsupported font" }
     }
+
     Font {
         em: word(d, head + 18).to_i32()
         ascent: signed(d, hhea + 4)
@@ -123,9 +129,11 @@ priv fn glyph_index(f: Font, c: u64) -> u64 {
             let offset = a + 4 * n
             let delta = word(d, offset)
             if delta == 0 { return (c + word(d, a + 2 * n)) & 65535 }
+
             return word(d, offset + delta + 2 * (c - start))
         }
     }
+
     0
 }
 

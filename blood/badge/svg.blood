@@ -3,6 +3,7 @@ namespace badge
 priv fn decimal(x: f64) -> str {
     let s = ""
     std.text.push_f64_shortest_compact(mut s, x)
+
     // Go switches to scientific notation at 1e6. Even after the signed
     // 26.6 width wraps, the magnitude is below 1e8. Escape the exponent sign.
     if x >= 1000000.0 || x <= -1000000.0 {
@@ -11,14 +12,19 @@ priv fn decimal(x: f64) -> str {
         let digits = s.replace(".", "")
         let end = digits.len()
         while end > sign + 1 && digits.byte(end - 1) == '0' { end -= 1 }
+
         let out = digits[0..sign + 1].clone()
+
         if end > sign + 1 {
             out.push(".")
             out.push(digits[sign + 1..end])
         }
+
         out.push(if point == sign + 7 { "e&#43;06" } else { "e&#43;07" })
+
         return out
     }
+
     s
 }
 
@@ -35,10 +41,12 @@ priv fn escape(mut out: std.bytes.Bytes, text: [u8]) {
             62 => "&gt;"
             _ => continue
         }
+
         out.push_bytes(text[start..i])
         out.push_str(replacement)
         start = i + 1
     }
+
     out.push_bytes(text[start..text.len()])
 }
 
@@ -58,6 +66,7 @@ priv fn text_element(mut out: std.bytes.Bytes, indent: str, x: str, line: Baseli
         escape(mut out, text)
         out.push_str("</text>\n")
     }
+
     out.push_str(indent)
     out.push_str("<text x=\"")
     out.push_str(x)
@@ -84,6 +93,7 @@ priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size:
     out.push_str("\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
     dimensions(mut out, total, h)
     out.push_str(">\n")
+
     if square { out.push_str("  <g>\n") }
     else {
         if plastic {
@@ -91,13 +101,16 @@ priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size:
         } else {
             out.push_str("  <linearGradient id=\"smooth\" x2=\"0\" y2=\"100%\">\n    <stop offset=\"0\" stop-color=\"#bbb\" stop-opacity=\".1\"/>\n    <stop offset=\"1\" stop-opacity=\".1\"/>\n  </linearGradient>\n")
         }
+
         out.push_str("  <mask id=\"round\">\n    <rect")
         dimensions(mut out, total, h)
         out.push_str(" rx=\"")
         out.push_str(decimal(std.num.clamp(height * 0.15, 2.0, 5.0)))
         out.push_str("\" fill=\"#fff\"/>\n  </mask>\n  <g mask=\"url(#round)\">\n")
     }
+
     out.push_str("    <rect")
+
     if !simple {
         let width = decimal(lw)
         dimensions(mut out, width, h)
@@ -105,15 +118,18 @@ priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size:
         out.push_str(width)
         out.push_byte('"')
     }
+
     dimensions(mut out, decimal(rw), h)
     out.push_str(" fill=\"")
     out.push_str(bg)
     out.push_str("\"/>\n")
+
     if !square {
         out.push_str("    <rect")
         dimensions(mut out, total, h)
         out.push_str(if plastic { " fill=\"url(#gradient)\"/>\n" } else { " fill=\"url(#smooth)\"/>\n" })
     }
+
     out.push_str("  </g>\n  <g fill=\"")
     out.push_str(fg)
     out.push_str("\" text-anchor=\"middle\" font-family=\"")
@@ -121,15 +137,19 @@ priv fn svg(mut out: std.bytes.Bytes, style: str, simple: bool, font: str, size:
     out.push_str("\" font-size=\"")
     out.push_str(decimal(size))
     out.push_str("\">\n")
+
     let shadow = if square { "" } else { decimal(y - 1.0) }
     let baseline = Baseline { y: decimal(y), shadow: move shadow }
+
     if !simple {
         out.push_str("    \n")
+
         if !left.is_empty() {
             text_element(mut out, "      ", decimal(lw / 2.0), baseline, left)
             out.push_str("    \n")
         }
     }
+
     let x = decimal(if simple { rw / 2.0 } else { lw + rw / 2.0 })
     text_element(mut out, "    ", x, baseline, right)
     out.push_str("  </g>\n</svg>\n")

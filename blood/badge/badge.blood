@@ -23,17 +23,20 @@ pub struct Badges {
 /// Supply the ten TTF files in ASCII filename order, starting with Arial.ttf.
 pub fn Badges.new(move fonts: Vec<Vec<u8>>) -> Badges fails { Error } {
     if fonts.len() != 10 { fail Error { text: "expected ten fonts" } }
+
     let parsed: Vec<Font> = []
     for i in 0..10 {
         let data = fonts.replace(i, []) ?? []
         parsed.push(parse_font(move data)?)
     }
+
     Badges { fonts: move parsed }
 }
 
 /// Reuse an output buffer. It is cleared before rendering.
 pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: std.bytes.Bytes) fails { Error } {
     out.clear()
+
     let bg = color(params.bgcolor ?? "007ec6")?
     let fg = color(params.textcolor ?? "fff")?
     let face = face_id(std.text.lower(params.font ?? "verdana"))
@@ -41,9 +44,11 @@ pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: st
     let size = font_size(params.fontsize ?? "11")
     let right = ""
     std.text.push_i64(mut right, count)
+
     let simple = style.ends_with("-simple")
     let left: [u8] = if simple { "" } else { label(params) }
     let f = b.fonts[face]
+
     // Go leaves the generator padding alone and uses the default face size for NaN.
     let pixels = if size.is_nan() { 12.0 } else { size }
     let scale = (0.5 + pixels * 72.0 * 64.0 / 72.0).to_i32()
@@ -56,6 +61,7 @@ pub fn Badges.render_into(mut b: Badges, params: Params, count: i64, mut out: st
     let y = pad + ascent + (height - pad * 2.0 - text_height) / 2.0
     let lw = measure(f, face, scale, left, mut b.widths) + horizontal
     let rw = measure(f, face, scale, right, mut b.widths) + horizontal
+
     svg(mut out, style, simple, family(face), size, bg, fg, left, right, lw, rw, height, y)
 }
 
@@ -104,6 +110,7 @@ priv fn color(raw: str) -> str fails { Error } {
     if raw.is_empty() {
         fail Error { text: "color cannot be empty (hint: If you are prefixing with a # symbol, remove it and try again)" }
     }
+
     let start = raw.len()
     let end = raw.len()
     let at: u64 = 0
@@ -113,9 +120,12 @@ priv fn color(raw: str) -> str fails { Error } {
             if start == raw.len() { start = at }
             end = at + d.len
         }
+
         at += d.len
     }
+
     if start < end && raw.byte(start) == '#' { start += 1 }
+
     let digits = raw[start..end]
     let valid = digits.len() == 3 || digits.len() == 6
     if valid {
@@ -123,6 +133,7 @@ priv fn color(raw: str) -> str fails { Error } {
             if !std.text.is_ascii_hexdigit(digits.byte(i)) { valid = false }
         }
     }
+
     if !valid { fail Error { text: "'$digits' is not a valid hex color (should be like 'fff' or 'ff5500')" } }
     "#$digits"
 }
@@ -148,6 +159,7 @@ priv fn measure(f: Font, face: u64, scale: i32, text: [u8], mut cache: Vec<Width
             c = 128 + glyph_index(f, d.c.to_u64())
             at += d.len
         }
+
         let key = prefix | (c << 1) | (if first { 1 } else { 0 })
         let slot = key.wrapping_mul(11400714819323198485) >> 50
         let w = cache[slot]
@@ -157,7 +169,9 @@ priv fn measure(f: Font, face: u64, scale: i32, text: [u8], mut cache: Vec<Width
             w = Width { key, advance }
             cache.items.set(slot, w)
         }
+
         total = total.wrapping_add(w.advance)
     }
+
     total.to_f64() / 64.0
 }

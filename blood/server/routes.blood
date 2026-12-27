@@ -44,17 +44,22 @@ pub fn route(method: str, path: str) -> Route {
     if get || method == "HEAD" {
         for i in 0..5 {
             if i >= HEALTH && !get { break }
+
             let fixed = ROUTES[i]
             if path == fixed { return Route { id: i } }
+
             if path.len() == fixed.len() + 1 && path.starts_with(fixed) && path.ends_with("/") {
                 return Route { redirect: fixed.clone() }
             }
         }
     }
+
     if (!get && method != "POST") || !path.starts_with("/") { return Route {} }
     if path == "/create" { return Route { redirect: "/create/" } }
+
     let split = path.find_from("/", 1) ?? path.len()
     if split == path.len() { return Route {} }
+
     let action = path[1..split].clone()
     let rest = path[split + 1..path.len()].clone()
     let id = match action {
@@ -69,22 +74,29 @@ pub fn route(method: str, path: str) -> Route {
         "update" if !get => UPDATE,
         _ => return Route {},
     }
+
     if rest.is_empty() {
         return if id == CREATE { Route { id: RANDOM } } else { Route {} }
     }
+
     let slash = rest.find("/") ?? rest.len()
     if slash == rest.len() {
         if id == GET || id == HIT { return Route {} }
         return Route { redirect: "$path/" }
     }
+
     let ns = rest[0..slash].clone()
     let tail = rest[slash + 1..rest.len()].clone()
+
     if id != GET && id != HIT {
         return Route { id, ns: move ns, key: std.text.trim_matches(tail, "/") }
     }
+
     if tail.is_empty() { return without_slash(path) }
+
     let end = tail.find("/") ?? tail.len()
     if end == tail.len() { return Route { id, ns: move ns, key: tail } }
+
     match tail[end..tail.len()].clone() {
         "/shield" => Route { id: id + 1, ns: move ns, key: tail[0..end].clone() },
         "/" | "/shield/" => without_slash(path),
@@ -111,6 +123,7 @@ priv fn decoded_bytes(raw: str, plus: bool) -> Option<std.bytes.Bytes> from {} {
         let b = raw.byte(i)
         if b == '%' {
             if raw.len() - i < 3 { return .None }
+
             let hi = nibble(raw.byte(i + 1))
             let lo = nibble(raw.byte(i + 2))
             if hi > 15 || lo > 15 { return .None }
@@ -139,9 +152,11 @@ pub fn query_bytes(raw: str, name: str) -> Option<std.bytes.Bytes> from {} {
             let sep = pair.find("=") ?? pair.len()
             if (decode(pair[0..sep].clone(), true) ?? "") == name {
                 if sep == pair.len() { return .Some(std.bytes.Bytes.new()) }
+
                 if decoded_bytes(pair[sep + 1..pair.len()].clone(), true) is .Some(v) { return .Some(move v) }
             }
         }
+
         start = end + 1
     }
     .None
@@ -158,6 +173,7 @@ pub fn escaped_path(path: str) -> str {
             out.push_hex(b.to_u64(), 2, .Upper)
         }
     }
+
     out.to_str() ?? ""
 }
 
@@ -165,12 +181,14 @@ pub fn validate(what: str, s: str) -> str {
     if s.len() < 3 || s.len() > 64 {
         return "Invalid $what: length must be between 3 and 64 characters inclusive"
     }
+
     for i in 0..s.len() {
         let b = s.byte(i)
         if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' && b != '.' {
             return "Invalid $what: must match the pattern ^[A-Za-z0-9_\\-.]{3,64}$"
         }
     }
+
     ""
 }
 
@@ -178,28 +196,36 @@ pub struct Invalid { text: str }
 
 pub fn resolve(name: str, origin: str, referer: str) -> str fails { Invalid } {
     if name != ":HOST:" && name != ":PATH:" { return name.clone() }
+
     let host = name == ":HOST:"
     let header = if host { "Origin" } else { "Referer" }
     let s = if host { origin.clone() } else { referer.clone() }
     if s.is_empty() { fail Invalid { text: "$header header is required if $name is used" } }
+
     let invalid = "Invalid $header header format"
     if !s.starts_with("http://") && !s.starts_with("https://") { fail Invalid { text: move invalid } }
+
     for c in s.chars() {
         if c <= 32 || c == '<' || c == '>' || c == '"' || c == '\'' || c == '\\' || c == '%' || c == '{' || c == '}' {
             fail Invalid { text: move invalid }
         }
     }
+
     if s.len() <= 64 { move s } else { s[0..s.floor_char_boundary(64)].clone() }
 }
 
 pub fn integer(s: str) -> Option<i64> {
     if s.is_empty() { return .None }
+
     let first: u64 = if s.starts_with("+") || s.starts_with("-") { 1 } else { 0 }
     if first == s.len() { return .None }
+
     for i in first..s.len() {
         if s.byte(i) < '0' || s.byte(i) > '9' { return .None }
     }
+
     let start: u64 = if s.starts_with("+") { 1 } else { 0 }
+
     try { .Some(std.num.parse_i64(s[start..s.len()].clone())?) } catch { std.Malformed { .. } => .None, std.Overflow {} => .None }
 }
 

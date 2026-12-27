@@ -3,7 +3,9 @@ namespace abacus
 priv fn created(c: Call, result: Answer) -> Reply {
     if !result.numeric { return failure(c.route) }
     if result.number == 0 { return error(409, "Key already exists, please use a different key.") }
+
     let names = c.key[2..c.key.len()].split_once(":") catch { std.NotFound {} => return failure(c.route) }
+
     Reply { code: 201, body: "{\"admin_key\":\"${c.token}\",\"key\":${quote(names.after)},\"namespace\":${quote(names.before)},\"value\":${c.number}}" }
 }
 
@@ -11,22 +13,29 @@ priv fn owner(mut a: App, mut clients: Map<u64, Client>, c: Call, result: Answer
     if result.text == "genuine" {
         return error(400, "This entry is genuine and does not have an admin key. You cannot delete it. If you wanted to delete it, you should have created it with the /create endpoint.")
     }
+
     if result.text == "unauthorized" { return error(401, "token is invalid") }
     if !c.invalid.is_empty() { return error(400, c.invalid) }
+
     if c.route == DELETE {
         close_key(mut a, mut clients, c.key)
         let message = quote("Deleted key: ${c.key}")
+
         return Reply { body: "{\"message\":$message,\"status\":\"ok\"}" }
     }
+
     if result.nil {
         if c.route == UPDATE { return error(409, "Key does not exist, please first create it using /create.") }
         return error(409, "Key does not exist, please use a different key.")
     }
+
     let n = c.number
+
     if c.route == UPDATE {
         let .Some(count) = integer(result.text) else { return error(500, "Failed to set data. Try again later.") }
         n = count
     }
+
     publish(mut a, mut clients, c.key, n)
     value(n, "")
 }
@@ -36,6 +45,7 @@ priv fn deliver(mut a: App, mut clients: Map<u64, Client>, move c: Call, r: Repl
     let sockets = clients.values_view_mut()
     sockets[i].pending -= 1
     schedule(mut a, mut sockets[i])
+
     if c.route == STREAM {
         subscribe(mut a, mut sockets[i], move c, initial)
     } else {
@@ -46,15 +56,19 @@ priv fn deliver(mut a: App, mut clients: Map<u64, Client>, move c: Call, r: Repl
 pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bool) {
     let failed = lost || j.replies.len() != j.expected
     for v in j.replies { if v.failed { failed = true } }
+
     let elapsed = a.now.saturating_sub(j.at)
     observe(mut a.metrics.commands[j.cmd], elapsed, failed)
     if j.kind == HIT { observe(mut a.metrics.commands[1], elapsed, failed) }
+
     if j.kind == SAVE {
         if failed {
             for i in 0..j.counts.len() { a.metrics.pending[i] += j.counts[i] }
         }
+
         return
     }
+
     if j.kind == HIT && !lost && j.calls.len() > 1 && !j.replies.is_empty() && j.replies[0].overflow {
         // Valkey explicitly rejected this entire batch. Smaller increments
         // can still succeed at the upper bound of the signed counter.
@@ -62,13 +76,17 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
         for c in move retry {
             enqueue(mut a.db, mut a.metrics, move c, .Single)
         }
+
         return
     }
+
     let result = Counter {}
+
     if !failed && (j.kind == GET || j.kind == STREAM) {
         result = Counter { missing: j.replies[0].nil, value: integer(j.replies[0].text), expires: a.now.saturating_add(a.ttl) }
         if j.kind == GET && a.ttl > 0 && a.cache.len() < 65536 { a.cache.insert(j.key.clone(), result) }
     }
+
     let count = j.calls.len()
     for index in 0..count {
         let c = j.calls.replace(index, Call {}) catch { std.NotFound {} => break }
@@ -98,8 +116,10 @@ pub fn complete(mut a: App, mut clients: Map<u64, Client>, move j: Job, lost: bo
         } else {
             owner(mut a, mut clients, c, j.replies[0])
         }
+
         deliver(mut a, mut clients, move c, reply, result.value)
     }
+
     if a.db.calls.len() < 1024 && j.calls.cap() <= 16 {
         j.calls.clear()
         a.db.calls.push(std.mem.replace(mut j.calls, []))
@@ -129,26 +149,33 @@ pub fn read_replies(mut a: App, mut clients: Map<u64, Client>) -> bool {
     while pos < a.db.rx.len() {
         let .Ok(decoded) = try a.db.decoder.decode_value(a.db.rx, mut pos) else { return false }
         let .Some(v) = decoded else { break }
+
         if a.db.auth_left > 0 {
             let .SimpleString(ok) = v else { return false }
             if ok != "OK" { return false }
             a.db.auth_left -= 1
+
             if a.db.auth_left == 0 {
                 a.db.backoff = 8_000_000
                 let pending = a.db.jobs.values_view_mut()
                 for job in mut pending { job.at = a.now }
             }
+
             continue
         }
+
         if a.db.first >= a.db.sent { return false }
+
         let .Some(i) = a.db.jobs.index_of_opt(a.db.first) else { return false }
         let jobs = a.db.jobs.values_view_mut()
         jobs[i].replies.push(answer(v))
+
         if jobs[i].replies.len() == jobs[i].expected {
             let .Some(job) = dequeue(mut a.db) else { return false }
             complete(mut a, mut clients, move job, false)
         }
     }
+
     a.db.rx.consume(pos)
     true
 }

@@ -4,6 +4,7 @@ pub fn fraction(ns: u64, unit: u64) -> str {
     let n = ns / unit
     let rem = ns % unit
     if rem == 0 { return "$n" }
+
     let digits = "${unit + rem}"
     let end = digits.len()
     while end > 1 && digits.byte(end - 1) == '0' { end -= 1 }
@@ -15,6 +16,7 @@ pub fn duration(ns: u64) -> str {
     if ns < 1000 { return "${ns}ns" }
     if ns < 1_000_000 { return "${fraction(ns, 1000)}µs" }
     if ns < 1_000_000_000 { return "${fraction(ns, 1_000_000)}ms" }
+
     let minutes = ns / 60_000_000_000
     let text = ""
     if minutes >= 60 { text.push("${minutes / 60}h") }
@@ -41,6 +43,7 @@ pub fn javascript(s: str) -> str {
             let _ = out.push_scalar(c)
         }
     }
+
     out.to_str() ?? ""
 }
 
@@ -50,6 +53,7 @@ pub fn random_name() -> str needs { std.sys.Random } fails { std.os.Errno } {
     for b in bytes {
         out.push_byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".byte(b.to_u64() % 64))
     }
+
     out.to_str() ?? ""
 }
 
@@ -58,11 +62,13 @@ pub fn uuid() -> str needs { std.sys.Random } fails { std.os.Errno } {
     let out = std.bytes.Bytes.with_capacity(36)
     for i in 0..16 {
         if i == 4 || i == 6 || i == 8 || i == 10 { out.push_byte('-') }
+
         let b = bytes[i].to_u64()
         if i == 6 { b = b % 16 + 64 }
         if i == 8 { b = b % 64 + 128 }
         out.push_hex(b, 2, .Lower)
     }
+
     out.to_str() ?? ""
 }
 

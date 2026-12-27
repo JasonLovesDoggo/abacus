@@ -28,32 +28,42 @@ def measure(db, name, exe, case, turn):
     with Server(db, pathlib.Path(exe).resolve(), RATE_LIMIT_ENABLED=str(limited).lower()) as s:
         assert s.request("/hit/smoke/key")[:2] == (200, b'{"value":1}')
         assert s.request("/get/load/k101/shield")[0] == 200
+
         if limited:
             for ip in range(4):
                 headers = {"X-Forwarded-For": f"10.0.{ip}.7"}
+
                 for i in range(31):
                     status = s.request("/hit/smoke/key", **headers)[0]
                     assert status == (200 if i < 30 else 429), (i, status)
+
         row = dict(case=case, server=name, turn=turn, start=time.time(), load=os.getloadavg()[0])
         result = subprocess.check_output([os.environ["LOAD"], s.addr, str(s.proc.pid), scenario,
                                           *map(str, [rate, duration, conns, concurrency, streams])], timeout=60)
         row.update(json.loads(result))
+
         for line in pathlib.Path(f"/proc/{s.proc.pid}/status").read_text().splitlines():
             if line.startswith("VmHWM:"):
                 row["peak_kib"] = int(line.split()[1])
+
         print(json.dumps(row), flush=True)
+
         # End this isolated instance after the measured interval. Go otherwise
         # idles for its full five-second shutdown deadline between samples.
         if name == "go":
             s.proc.kill()
             s.proc.wait()
             s.killed_after_sample = True
+
         assert not row["failed"] and not row["s5xx"] and row["requests"] > 0
         assert row["s2xx"] + row["s4xx"] == row["requests"]
+
         if case == "badge":
             assert 0.01 < row["s4xx"] / row["requests"] < 0.03  # k0 through k9 fail key validation
+
         if case == "streams":
             assert not row["s4xx"]
+
         if case == "flood":
             assert row["s4xx"] >= row["requests"] * 0.999
 

@@ -10,22 +10,28 @@ priv fn simple_outline(mut h: Hinter, data: [u8], pos: u64, contours: u64) -> Sp
         h.ends.push(start + 1 + word(data, at))
         at += 2
     }
+
     let code = Span { at: at + 2, end: at + 2 + word(data, at) }
     if contours == 0 { return code }
     at = code.end
+
     let end = h.ends[h.ends.len() - 1]
     while h.points.len() < end {
         let flags = data[at].to_i32()
         at += 1
+
         let repeat: u64 = 0
+
         if flags & 8 != 0 {
             repeat = data[at].to_u64()
             at += 1
         }
+
         for _ in 0..=repeat {
             h.points.push(Node { cur: Point { flags } })
         }
     }
+
     for y in [false, true] {
         let short: i32 = if y { 4 } else { 2 }
         let same = short << 3
@@ -41,10 +47,12 @@ priv fn simple_outline(mut h: Hinter, data: [u8], pos: u64, contours: u64) -> Sp
                 value = value.wrapping_add(signed(data, at).to_i16())
                 at += 2
             }
+
             if y { p.cur.y = value.to_i32() } else { p.cur.x = value.to_i32() }
             h.points.items.set(i, p)
         }
     }
+
     code
 }
 
@@ -59,14 +67,17 @@ priv fn compound_outline(mut h: Hinter, f: Font, area: Span, depth: u64, metrics
         let flags = word(d, at)
         let component = word(d, at + 2)
         if flags & 2 == 0 { fail NotFound {} }
+
         let wide = flags & 1 != 0
         let dx = if wide { signed(d, at + 4) } else { d[at + 4].to_i8().to_i32() }
         let dy = if wide { signed(d, at + 6) } else { d[at + 5].to_i8().to_i32() }
         at += if wide { 8 } else { 6 }
+
         let xx: i32 = 16384
         let yy: i32 = 16384
         let xy: i32 = 0
         let yx: i32 = 0
+
         if flags & 8 != 0 {
             xx = signed(d, at)
             yy = xx
@@ -82,25 +93,32 @@ priv fn compound_outline(mut h: Hinter, f: Font, area: Span, depth: u64, metrics
             yy = signed(d, at + 6)
             at += 8
         }
+
         let saved = h.phantom
         let start = h.points.len()
         load_glyph(mut h, f, component, depth + 1, metrics && flags & 512 != 0)?
         if flags & 512 == 0 { h.phantom = saved }
         dx = scaled(f.em, h.scale, dx)
         dy = scaled(f.em, h.scale, dy)
+
         if flags & 4 != 0 {
             dx = grid(dx)
             dy = grid(dy)
         }
+
         for i in start..h.points.len() {
             let p = h.points[i].cur
             let x = transform(p.x, xx).wrapping_add(transform(p.y, yx)).wrapping_add(dx)
             let y = transform(p.x, xy).wrapping_add(transform(p.y, yy)).wrapping_add(dy)
+
             h.points.items.set(i, Node { cur: Point { x, y, flags: p.flags } })
         }
+
         if flags & 32 == 0 { break }
     }
+
     if at + 2 > area.end { return Span {} }
+
     let end = at + 2 + word(d, at)
     if end > area.end { fail NotFound {} }
     Span { at: at + 2, end }
@@ -110,6 +128,7 @@ priv fn compound_outline(mut h: Hinter, f: Font, area: Span, depth: u64, metrics
 // may reference any outline point or either of the two vertical phantoms.
 priv fn load_glyph(mut h: Hinter, f: Font, index: u64, depth: u64, metrics: bool) fails { NotFound } {
     if depth >= 32 { fail NotFound {} }
+
     let area = Span { at: glyph_offset(f, index), end: glyph_offset(f, index + 1) }
     let empty = area.at + 10 > area.end
     let contours = if empty { 0 } else { signed(f.data, area.at) }
@@ -119,6 +138,7 @@ priv fn load_glyph(mut h: Hinter, f: Font, index: u64, depth: u64, metrics: bool
     let bearing = if index < f.metrics { pos + 2 } else { pos + 4 + 2 * (index - f.metrics) }
     let x = xmin - signed(f.data, bearing)
     h.phantom = [Point { x }, Point { x: x + width }, Point { x: width / 2, y: f.asc }, Point { x: width / 2, y: f.desc }]
+
     let start = h.points.len()
     let contour = h.ends.len()
     let simple = contours >= 0
@@ -127,35 +147,45 @@ priv fn load_glyph(mut h: Hinter, f: Font, index: u64, depth: u64, metrics: bool
     else { compound_outline(mut h, f, area, depth, metrics)? }
     let n = h.points.len()
     for p in h.phantom { h.points.push(Node { cur: p }) }
+
     let origin = scaled(f.em, h.scale, h.phantom[0].x)
     let dx = if simple || program.at < program.end { grid(origin) - origin } else { 0 }
+
     for i in start..n + 4 {
         let p = h.points[i].cur
         let raw = p
+
         if simple || i >= n {
             p.x = scaled(f.em, h.scale, p.x)
             p.y = scaled(f.em, h.scale, p.y)
         }
+
         p.x = p.x.wrapping_add(dx)
+
         let before = p
         if i == n + 1 { p.x = grid(p.x) }
         if i == n + 3 { p.y = grid(p.y) }
         if !simple { p.flags &= ~192 }
         h.points.items.set(i, if simple { Node { cur: p, old: before, units: raw } } else { Node { cur: p, old: p, units: p } })
     }
+
     h.start = start
     h.contour = contour
     if program.at < program.end { run(mut h, f.data, program)? }
+
     if empty || (simple && metrics) || (!simple && !h.metrics_set) {
         h.phantom = [h.points[n].cur, h.points[n + 1].cur, h.points[n + 2].cur, h.points[n + 3].cur]
     }
+
     h.points.truncate(n)
+
     if metrics && !empty { h.metrics_set = true }
 }
 
 priv fn hinted(f: Font, scale: i32, index: u64, first: bool) -> i32 fails { NotFound } {
     let h = prepare(f, scale, first)?
     load_glyph(mut h, f, index, 0, true)?
+
     if f.hdmx.at + 8 <= f.hdmx.end {
         let stride = long_word(f.data, f.hdmx.at + 4)
         let at = f.hdmx.at + 8
@@ -164,5 +194,6 @@ priv fn hinted(f: Font, scale: i32, index: u64, first: bool) -> i32 fails { NotF
             at += stride
         }
     }
+
     grid(h.phantom[1].x.wrapping_sub(h.phantom[0].x))
 }
