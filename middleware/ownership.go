@@ -29,7 +29,8 @@ func authorized(c *gin.Context, client *redis.Client) bool {
 	if !ok {
 		token = c.Query("token")
 		if token == "" {
-			utils.Fail(c, http.StatusBadRequest, "Token is required, please provide a token in the format of a Bearer token header or ?token=ADMIN_TOKEN")
+			utils.Fail(c, http.StatusBadRequest,
+				"Token is required, please provide a token in the format of a Bearer token header or ?token=ADMIN_TOKEN")
 			return false
 		}
 	}
@@ -39,12 +40,15 @@ func authorized(c *gin.Context, client *redis.Client) bool {
 		if !c.Writer.Written() { // an empty name, which UncheckedCounterKey doesn't answer
 			c.Status(http.StatusBadRequest)
 		}
+
 		return false
 	}
+
 	want, err := client.Get(context.Background(), utils.AdminKey(counterKey)).Result()
 	switch {
 	case errors.Is(err, redis.Nil):
-		utils.Fail(c, http.StatusBadRequest, "This entry is genuine and does not have an admin key. You cannot delete it. If you wanted to delete it, you should have created it with the /create endpoint.")
+		utils.Fail(c, http.StatusBadRequest,
+			"This entry is genuine and does not have an admin key. You cannot delete it. If you wanted to delete it, you should have created it with the /create endpoint.")
 	case err != nil:
 		utils.Fail(c, http.StatusInternalServerError, "Failed to verify token. Try again later.")
 	case token != want:
@@ -52,5 +56,6 @@ func authorized(c *gin.Context, client *redis.Client) bool {
 	default:
 		return true
 	}
+
 	return false
 }

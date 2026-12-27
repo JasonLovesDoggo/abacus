@@ -55,9 +55,11 @@ func InitPrometheus(ctx context.Context, addr string, client *redis.Client) {
 	gauge := func(name, help string, value func() float64) {
 		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, value))
 	}
+
 	counter := func(name, help string, value func() float64) {
 		registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: name, Help: help}, value))
 	}
+
 	pool := func(name, help string, value func(*redis.PoolStats) uint32) {
 		registry.MustRegister(prometheus.NewGaugeFunc(
 			prometheus.GaugeOpts{Name: name, Help: help, ConstLabels: prometheus.Labels{"pool": "main"}},
@@ -67,28 +69,37 @@ func InitPrometheus(ctx context.Context, addr string, client *redis.Client) {
 
 	gauge("abacus_sse_clients_total", "Connected SSE clients across all keys.",
 		func() float64 { _, clients := ValueEventServer.Count(); return float64(clients) })
+
 	gauge("abacus_sse_keys_tracked", "Distinct keys with at least one SSE subscriber.",
 		func() float64 { keys, _ := ValueEventServer.Count(); return float64(keys) })
 
 	counter("abacus_get_cache_hits_total", "GetCache hits, including cached not-found (cumulative).",
 		func() float64 { return float64(GetCacheV.Hits.Load()) })
+
 	counter("abacus_get_cache_misses_total", "GetCache misses (cache fills) actually sent to Redis (cumulative).",
 		func() float64 { return float64(GetCacheV.Misses.Load()) })
+
 	counter("abacus_get_cache_evicted_total", "GetCache entries evicted by the sweeper (cumulative).",
 		func() float64 { return float64(GetCacheV.Evicted.Load()) })
+
 	gauge("abacus_get_cache_size", "GetCache current entry count.",
 		func() float64 { return float64(GetCacheV.Size()) })
 
 	pool("abacus_redis_pool_total_conns", "Total connections in the pool.",
 		func(s *redis.PoolStats) uint32 { return s.TotalConns })
+
 	pool("abacus_redis_pool_idle_conns", "Idle connections waiting for work.",
 		func(s *redis.PoolStats) uint32 { return s.IdleConns })
+
 	pool("abacus_redis_pool_stale_conns", "Stale connections reaped.",
 		func(s *redis.PoolStats) uint32 { return s.StaleConns })
+
 	pool("abacus_redis_pool_hits", "Connection pool hits (cumulative).",
 		func(s *redis.PoolStats) uint32 { return s.Hits })
+
 	pool("abacus_redis_pool_misses", "Connection pool misses (cumulative).",
 		func(s *redis.PoolStats) uint32 { return s.Misses })
+
 	pool("abacus_redis_pool_timeouts", "Pool wait timeouts (cumulative). Should stay at 0.",
 		func(s *redis.PoolStats) uint32 { return s.Timeouts })
 
@@ -102,9 +113,11 @@ func ServeUntil(ctx context.Context, name, addr string, handler http.Handler) {
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("%s listening on %s", name, addr)
+
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("%s server error: %v", name, err)
 		}
 	}()
+
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 }

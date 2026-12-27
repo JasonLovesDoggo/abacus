@@ -19,6 +19,7 @@ func TestPrometheusSeriesAreBounded(t *testing.T) {
 	r.Use(Prometheus())
 	r.GET("/healthcheck", func(*gin.Context) {})
 	r.GET("/stream/:namespace/*key", func(*gin.Context) {})
+
 	r.GET("/hit/:namespace/:key", func(c *gin.Context) {
 		status, _ := strconv.Atoi(c.Query("status"))
 		c.Status(status)
@@ -44,6 +45,7 @@ func TestPrometheusSeriesAreBounded(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			utils.HTTPRequestDuration.Reset()
+
 			for i := 10; i < 60; i++ {
 				method, path := test.send(strconv.Itoa(i))
 				r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
@@ -51,17 +53,22 @@ func TestPrometheusSeriesAreBounded(t *testing.T) {
 
 			registry := prometheus.NewRegistry()
 			registry.MustRegister(utils.HTTPRequestDuration)
+
 			metrics, err := registry.Gather()
 			require.NoError(t, err)
+
 			if test.want == nil {
 				require.Empty(t, metrics)
 				return
 			}
+
 			require.Len(t, metrics[0].Metric, 1)
+
 			got := map[string]string{}
 			for _, label := range metrics[0].Metric[0].Label {
 				got[label.GetName()] = label.GetValue()
 			}
+
 			require.Equal(t, test.want, got)
 			require.EqualValues(t, 50, metrics[0].Metric[0].Histogram.GetSampleCount())
 		})

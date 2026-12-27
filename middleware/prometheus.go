@@ -29,6 +29,7 @@ func Prometheus() gin.HandlerFunc {
 		case "":
 			route = "unmatched"
 		}
+
 		utils.HTTPRequestDuration.
 			WithLabelValues(methodLabel(c.Request.Method), route, statusClass(c.Writer.Status())).
 			Observe(time.Since(start).Seconds())
@@ -42,6 +43,7 @@ func methodLabel(method string) string {
 		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
 		return method
 	}
+
 	return "other"
 }
 

@@ -37,12 +37,15 @@ func counterKey(c *gin.Context, check bool) string {
 	if namespace == "" || key == "" {
 		return ""
 	}
+
 	if namespace = resolve(c, namespace); namespace == "" {
 		return ""
 	}
+
 	if key = resolve(c, key); key == "" {
 		return ""
 	}
+
 	if check {
 		if err := validate(namespace); err != nil {
 			Fail(c, http.StatusBadRequest, "Invalid namespace: "+err.Error())
@@ -70,6 +73,7 @@ func NamespaceAndKey(c *gin.Context) (namespace, key string) {
 		Fail(c, http.StatusNotFound, "Route not found. Use /create/:namespace/:key or /hit/:key instead.")
 		return "", ""
 	}
+
 	if key == "" {
 		return "default", namespace
 	}
@@ -81,7 +85,9 @@ func NamespaceAndKey(c *gin.Context) (namespace, key string) {
 // and returns "".
 func resolve(c *gin.Context, name string) string {
 	name = strings.Trim(name, "/")
+
 	var header string
+
 	switch name {
 	case ":HOST:":
 		header = "Origin"
@@ -97,10 +103,12 @@ func resolve(c *gin.Context, name string) string {
 		Fail(c, http.StatusBadRequest, header+" header is required if "+name+" is used")
 		return ""
 	}
+
 	if !validURL(url) {
 		Fail(c, http.StatusBadRequest, "Invalid "+header+" header format")
 		return ""
 	}
+
 	return url[:min(len(url), MaxLength)]
 }
 
@@ -113,9 +121,11 @@ func validate(name string) error {
 	if len(name) < MinLength || len(name) > MaxLength {
 		return errors.New("length must be between 3 and 64 characters inclusive")
 	}
+
 	if strings.Trim(name, nameChars+".") != "" { // something else is left
 		return errors.New(`must match the pattern ^[A-Za-z0-9_\-.]{3,64}$`)
 	}
+
 	return nil
 }
 
@@ -126,6 +136,7 @@ func RandomName(length int) string {
 	for i, b := range name {
 		name[i] = nameChars[b%64]
 	}
+
 	return string(name)
 }
 

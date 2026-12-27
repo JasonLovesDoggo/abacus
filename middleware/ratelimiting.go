@@ -45,6 +45,7 @@ func RateLimit() gin.HandlerFunc {
 		c.Header("RateLimit-Remaining", strconv.Itoa(remaining))
 		c.Header("RateLimit-Reset", strconv.FormatInt(resets, 10))
 		c.Header("RateLimit-Policy", policy)
+
 		if !allowed {
 			wait := resets - now
 			c.Header("Retry-After", strconv.FormatInt(wait, 10))
@@ -58,21 +59,25 @@ func RateLimit() gin.HandlerFunc {
 func (l *limiter) use(ip string, now int64) (allowed bool, remaining int, resets int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
 	c := l.clients[ip]
 	if c.resets <= now {
 		c.used = 0
 	} else if c.used == limit {
 		return false, 0, c.resets
 	}
+
 	c.used++
 	c.resets = now + window
 	l.clients[ip] = c
+
 	return true, limit - c.used, c.resets
 }
 
 func (l *limiter) forgetIdle(now int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
 	for ip, c := range l.clients {
 		if c.resets <= now {
 			delete(l.clients, ip)

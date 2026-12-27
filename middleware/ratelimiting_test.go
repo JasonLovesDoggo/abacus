@@ -10,15 +10,18 @@ import (
 
 func TestLimiterWindow(t *testing.T) {
 	l := &limiter{clients: make(map[string]client)}
+
 	for i := range int64(limit) {
 		allowed, remaining, _ := l.use("ip", 100+i/10)
 		require.True(t, allowed)
 		require.EqualValues(t, limit-1-i, remaining)
 	}
+
 	// The last allowed request was at 102, so it stays shut until 112.
 	allowed, _, resets := l.use("ip", 111)
 	require.False(t, allowed)
 	require.EqualValues(t, 112, resets)
+
 	allowed, remaining, _ := l.use("ip", 112)
 	require.True(t, allowed)
 	require.Equal(t, limit-1, remaining)
@@ -40,6 +43,7 @@ func TestLimiterAllowsExactlyTheLimitAtOnce(t *testing.T) {
 			}
 		})
 	}
+
 	requests.Wait()
 	require.EqualValues(t, limit, allowed.Load())
 }

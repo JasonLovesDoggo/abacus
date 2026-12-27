@@ -18,6 +18,7 @@ func (h RedisTimingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		start := time.Now()
 		err := next(ctx, cmd)
 		h.record(cmd.Name(), start, err)
+
 		return err
 	}
 }
@@ -27,12 +28,14 @@ func (h RedisTimingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) red
 		start := time.Now()
 		err := next(ctx, cmds)
 		h.record("pipeline", start, err)
+
 		return err
 	}
 }
 
 func (h RedisTimingHook) record(name string, start time.Time, err error) {
 	redisDuration.WithLabelValues(h.Pool, name).Observe(time.Since(start).Seconds())
+
 	if err != nil && !errors.Is(err, redis.Nil) {
 		redisErrors.WithLabelValues(h.Pool, name).Inc()
 	}
