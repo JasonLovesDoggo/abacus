@@ -37,6 +37,7 @@ func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
+
 	return defaultValue
 }
 
@@ -47,9 +48,11 @@ func envIs(key, value string) bool {
 func init() {
 	utils.LoadEnv()
 	gin.SetMode(gin.ReleaseMode)
+
 	if envIs("DEBUG", "true") {
 		gin.SetMode(gin.DebugMode)
 	}
+
 	connectRedis()
 }
 
@@ -58,8 +61,10 @@ func initSentry() {
 	if envIs("SENTRY_ENABLED", "false") || os.Getenv("TESTING") == "true" {
 		return
 	}
+
 	err := sentry.Init(sentry.ClientOptions{
-		Dsn:         getEnv("SENTRY_DSN", "https://76e82ebd5a8b301511aa8a518f1baf36@o4505315141025792.ingest.us.sentry.io/4511403097194496"),
+		Dsn: getEnv("SENTRY_DSN",
+			"https://76e82ebd5a8b301511aa8a518f1baf36@o4505315141025792.ingest.us.sentry.io/4511403097194496"),
 		Release:     "abacus@" + Version,
 		Environment: getEnv("SENTRY_ENV", "production"),
 		Debug:       envIs("SENTRY_DEBUG", "true"),
@@ -83,10 +88,12 @@ func initGetCache() {
 	if err != nil {
 		log.Fatalf("GET_CACHE_TTL: %v", err)
 	}
+
 	maxEntries, err := strconv.Atoi(getEnv("GET_CACHE_MAX_ENTRIES", "100000"))
 	if err != nil {
 		log.Fatalf("GET_CACHE_MAX_ENTRIES: %v", err)
 	}
+
 	utils.InitGetCache(ttl, maxEntries)
 }
 
@@ -122,6 +129,7 @@ func main() {
 
 	go func() {
 		log.Println("Listening on " + srv.Addr)
+
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %s\n", err)
 		}
@@ -134,10 +142,13 @@ func main() {
 	// stats.
 	deadline, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	if err := srv.Shutdown(deadline); err != nil {
 		log.Printf("Some requests did not finish in time: %v", err)
 	}
+
 	utils.StatsManager.Save()
+
 	if err := Client.Close(); err != nil {
 		log.Printf("Error closing Redis client: %v", err)
 	}

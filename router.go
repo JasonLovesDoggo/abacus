@@ -21,6 +21,7 @@ func CreateRouter() *gin.Engine {
 	gin.DefaultErrorWriter = gin.DefaultWriter
 
 	r := gin.New()
+
 	// Without this, the client IP is the first X-Forwarded-For entry, which
 	// clients can set to anything. That picks their rate limit bucket.
 	r.TrustedPlatform = os.Getenv("CLIENT_IP_HEADER")
@@ -39,18 +40,22 @@ func CreateRouter() *gin.Engine {
 	r.NoRoute(redirectToDocs)
 	r.StaticFile("/favicon.svg", "./assets/favicon.svg")
 	r.StaticFile("/favicon.ico", "./assets/favicon.ico")
+
 	if gin.IsDebugging() {
 		r.GET("/debug/pprof/*profile", gin.WrapH(pprofHandler()))
 	}
 
 	public := r.Group("", middleware.Stats())
+
 	if os.Getenv("RATE_LIMIT_ENABLED") == "true" {
 		public.Use(middleware.RateLimit())
 		log.Println("Rate limiting enabled")
 	}
+
 	public.GET("/healthcheck", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "uptime": time.Since(StartTime).String()})
 	})
+
 	public.GET("/docs", redirectToDocs)
 	public.GET("/stats", StatsView)
 
@@ -70,6 +75,7 @@ func CreateRouter() *gin.Engine {
 	owner.POST("/set/:namespace/*key", SetView)
 	owner.POST("/reset/:namespace/*key", ResetView)
 	owner.POST("/update/:namespace/*key", UpdateByView)
+
 	return r
 }
 

@@ -13,6 +13,7 @@ func TestStatsCountEveryRequestOnce(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 	defer client.Close()
+
 	sm := NewStatsManager(client)
 
 	var requests sync.WaitGroup
@@ -21,9 +22,11 @@ func TestStatsCountEveryRequestOnce(t *testing.T) {
 			for range 500 {
 				sm.RecordStat("hit")
 			}
+
 			sm.RecordStat("get")
 		})
 	}
+
 	server.Close() // counts have to survive this
 	sm.Save()
 	require.NoError(t, server.Restart())

@@ -55,12 +55,15 @@ func hit(c *gin.Context) (int64, bool) {
 	if dbKey == "" {
 		return 0, false
 	}
+
 	value, err := utils.IncrWithTTL.Run(ctx, Client, []string{dbKey}, utils.BaseTTLSeconds).Int64()
 	if err != nil {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return 0, false
 	}
+
 	utils.ValueEventServer.Send(dbKey, int(value))
+
 	return value, true
 }
 
@@ -71,6 +74,7 @@ func get(c *gin.Context) (int64, bool) {
 	if dbKey == "" {
 		return 0, false
 	}
+
 	value, err := utils.GetCacheV.Fetch(dbKey, readCounter)
 	if errors.Is(err, redis.Nil) {
 		utils.Fail(c, http.StatusNotFound, "Key not found")
@@ -80,6 +84,7 @@ func get(c *gin.Context) (int64, bool) {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return 0, false
 	}
+
 	return value, true
 }
 
@@ -94,6 +99,7 @@ func replyValue(c *gin.Context, value int64) {
 		c.JSONP(http.StatusOK, gin.H{"value": value})
 		return
 	}
+
 	c.Data(http.StatusOK, "application/json; charset=utf-8", fmt.Appendf(nil, `{"value":%d}`, value))
 }
 
@@ -103,6 +109,7 @@ func replyBadge(c *gin.Context, value int64) {
 		utils.Fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+
 	c.Data(http.StatusOK, "image/svg+xml", svg)
 }
 
@@ -163,11 +170,13 @@ func CreateView(c *gin.Context) {
 	if dbKey == "" {
 		return
 	}
+
 	value, err := strconv.Atoi(c.DefaultQuery("initializer", "0"))
 	if err != nil {
 		utils.Fail(c, http.StatusBadRequest, "initializer must be a number")
 		return
 	}
+
 	adminKey := uuid.NewString()
 	created, err := utils.CreateWithAdmin.Run(ctx, Client,
 		[]string{dbKey, utils.AdminKey(dbKey)},
@@ -176,13 +185,21 @@ func CreateView(c *gin.Context) {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to create. Try again later.")
 		return
 	}
+
 	if !created {
 		utils.Fail(c, http.StatusConflict, "Key already exists, please use a different key.")
 		return
 	}
+
 	utils.ValueEventServer.Send(dbKey, value)
+
 	namespace, key := utils.NamespaceAndKey(c)
-	c.JSON(http.StatusCreated, gin.H{"key": key, "namespace": namespace, "admin_key": adminKey, "value": value})
+	c.JSON(http.StatusCreated, gin.H{
+		"key":       key,
+		"namespace": namespace,
+		"admin_key": adminKey,
+		"value":     value,
+	})
 }
 
 func InfoView(c *gin.Context) { // todo: write docs on what negative values mean (https://redis.io/commands/ttl/)
@@ -194,8 +211,10 @@ func InfoView(c *gin.Context) { // todo: write docs on what negative values mean
 	pipe := Client.Pipeline()
 	hasAdmin := pipe.Exists(ctx, utils.AdminKey(dbKey))
 	ttl := pipe.TTL(ctx, dbKey)
+
 	// Last, because Exec returns the first error, and a missing counter is one.
 	get := pipe.Get(ctx, dbKey)
+
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get data. Try again later.")
 		return
@@ -207,6 +226,7 @@ func InfoView(c *gin.Context) { // todo: write docs on what negative values mean
 	if exists {
 		value, _ = get.Int()
 	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"value":       value,
 		"full_key":    dbKey,
@@ -222,6 +242,7 @@ func DeleteView(c *gin.Context) {
 	if dbKey == "" {
 		return
 	}
+
 	Client.Del(ctx, dbKey, utils.AdminKey(dbKey))
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Deleted key: " + dbKey})
 	utils.ValueEventServer.Close(dbKey)
@@ -242,15 +263,18 @@ func set(c *gin.Context, value int) {
 	if dbKey == "" {
 		return
 	}
+
 	exists, err := Client.SetXX(ctx, dbKey, value, utils.BaseTTLPeriod).Result()
 	if err != nil {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to set data. Try again later.")
 		return
 	}
+
 	if !exists {
 		utils.Fail(c, http.StatusConflict, "Key does not exist, please use a different key.")
 		return
 	}
+
 	utils.ValueEventServer.Send(dbKey, value)
 	c.JSON(http.StatusOK, gin.H{"value": value})
 }
@@ -260,23 +284,29 @@ func UpdateByView(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	if change == 0 {
-		utils.Fail(c, http.StatusBadRequest, "changing value by 0 does nothing, please provide a non-zero value in the fmt of ?value=NEW_VALUE")
+		utils.Fail(c, http.StatusBadRequest,
+			"changing value by 0 does nothing, please provide a non-zero value in the fmt of ?value=NEW_VALUE")
 		return
 	}
+
 	dbKey := utils.CounterKey(c)
 	if dbKey == "" {
 		return
 	}
+
 	value, err := utils.IncrByIfExists.Run(ctx, Client, []string{dbKey}, change).Int()
 	if errors.Is(err, redis.Nil) {
 		utils.Fail(c, http.StatusConflict, "Key does not exist, please first create it using /create.")
 		return
 	}
+
 	if err != nil {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to set data. Try again later.")
 		return
 	}
+
 	utils.ValueEventServer.Send(dbKey, value)
 	c.JSON(http.StatusOK, gin.H{"value": value})
 }
@@ -286,14 +316,17 @@ func UpdateByView(c *gin.Context) {
 func valueParam(c *gin.Context, notANumber string) (int, bool) {
 	raw := c.Query("value")
 	if raw == "" {
-		utils.Fail(c, http.StatusBadRequest, "value is required, please provide a number in the fmt of ?value=NEW_VALUE")
+		utils.Fail(c, http.StatusBadRequest,
+			"value is required, please provide a number in the fmt of ?value=NEW_VALUE")
 		return 0, false
 	}
+
 	value, err := strconv.Atoi(raw)
 	if err != nil {
 		utils.Fail(c, http.StatusBadRequest, notANumber)
 		return 0, false
 	}
+
 	return value, true
 }
 
@@ -304,6 +337,7 @@ func StatsView(c *gin.Context) {
 	hits := pipe.Get(ctx, "stats:hit")
 	gets := pipe.Get(ctx, "stats:get")
 	creates := pipe.Get(ctx, "stats:create")
+
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		utils.Fail(c, http.StatusInternalServerError, "Failed to get stats. Try again later.")
 		return
@@ -336,5 +370,6 @@ func StatsView(c *gin.Context) {
 func infoField(info, name string) string {
 	_, rest, _ := strings.Cut(info, "\r\n"+name+":")
 	value, _, _ := strings.Cut(rest, "\r\n")
+
 	return value
 }

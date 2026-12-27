@@ -52,9 +52,11 @@ func (c *GetCache) Fetch(key string, read func(string) (int64, error)) (int64, e
 		c.Misses.Add(1)
 		return read(key)
 	}
+
 	c.mu.RLock()
 	cached, ok := c.entries[key]
 	c.mu.RUnlock()
+
 	if ok && time.Now().Before(cached.expires) {
 		c.Hits.Add(1)
 		return cached.value, cached.err
@@ -63,10 +65,12 @@ func (c *GetCache) Fetch(key string, read func(string) (int64, error)) (int64, e
 	readIt := false
 	value, err, _ := c.reads.Do(key, func() (any, error) {
 		readIt = true
+
 		value, err := read(key)
 		if err == nil || errors.Is(err, redis.Nil) {
 			c.store(key, value, err)
 		}
+
 		return value, err
 	})
 	if readIt {
@@ -74,6 +78,7 @@ func (c *GetCache) Fetch(key string, read func(string) (int64, error)) (int64, e
 	} else {
 		c.Hits.Add(1)
 	}
+
 	return value.(int64), err
 }
 
@@ -81,8 +86,10 @@ func (c *GetCache) store(key string, value int64, err error) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if len(c.entries) >= c.maxEntries && now.After(c.nextSweep) {
 		c.nextSweep = now.Add(c.ttl)
+
 		for key, cached := range c.entries {
 			if now.After(cached.expires) {
 				delete(c.entries, key)
@@ -90,11 +97,13 @@ func (c *GetCache) store(key string, value int64, err error) {
 			}
 		}
 	}
+
 	c.entries[key] = cachedCounter{value, err, now.Add(c.ttl)}
 }
 
 func (c *GetCache) Size() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+
 	return len(c.entries)
 }
