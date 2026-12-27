@@ -362,6 +362,7 @@ func main() {
 		// above them on a shared proxy connection.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 1000},
 	}
+
 	// Shutdown waits for requests in progress, and streams never finish on
 	// their own.
 	srv.RegisterOnShutdown(utils.CloseAllStreams)
@@ -381,6 +382,7 @@ func main() {
 	// process 5 seconds after SIGTERM, so leave time to save the stats.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("Some requests did not finish in time: %v", err)
 	}

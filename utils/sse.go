@@ -123,8 +123,10 @@ func SetStream(dbKey string, newValue int) {
 func CloseAllStreams() {
 	ValueEventServer.Mu.Lock()
 	ValueEventServer.closed = true
+
 	keys := slices.Collect(maps.Keys(ValueEventServer.TotalClients))
 	ValueEventServer.Mu.Unlock()
+
 	for _, key := range keys {
 		CloseStream(key)
 	}
