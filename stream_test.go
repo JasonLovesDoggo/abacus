@@ -368,6 +368,7 @@ func TestStreamConcurrencyStress(t *testing.T) {
 func TestClientsThatLeaveAtOnceAreForgotten(t *testing.T) {
 	server := httptest.NewServer(setupTestRouter())
 	defer server.Close()
+
 	var wg sync.WaitGroup
 	for worker := range 20 {
 		wg.Go(func() {
@@ -378,11 +379,14 @@ func TestClientsThatLeaveAtOnceAreForgotten(t *testing.T) {
 				if resp, err := http.DefaultClient.Do(req); err == nil {
 					resp.Body.Close()
 				}
+
 				cancel()
 			}
 		})
 	}
+
 	wg.Wait()
+
 	require.Eventually(t, func() bool { return countClientsForKey("K:leave:at-once") == 0 },
 		3*time.Second, 10*time.Millisecond)
 }
@@ -392,6 +396,7 @@ func TestClientsThatLeaveAtOnceAreForgotten(t *testing.T) {
 func TestStreamOfMissingCounterOpensAtOnce(t *testing.T) {
 	server := httptest.NewServer(setupTestRouter())
 	defer server.Close()
+
 	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Get(server.URL + "/stream/missing/" + strconv.FormatInt(time.Now().UnixNano(), 10))
 	require.NoError(t, err)

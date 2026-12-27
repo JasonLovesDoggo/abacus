@@ -11,6 +11,7 @@ func TestCloseStreamDuringUpdates(t *testing.T) {
 	for i := range 300 {
 		key := fmt.Sprintf("K:close:%d", i)
 		first := ValueEventServer.Subscribe(key)
+
 		for range 199 {
 			ValueEventServer.Subscribe(key)
 		}
