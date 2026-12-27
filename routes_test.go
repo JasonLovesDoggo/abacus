@@ -539,6 +539,7 @@ func TestStreamValueView(t *testing.T) {
 	// A real server, because a recorder can't be read while it is written to.
 	server := httptest.NewServer(setupTestRouter())
 	defer server.Close()
+
 	client := &http.Client{Timeout: 5 * time.Second}
 
 	resp, err := client.Post(server.URL+"/create/test/stream_key", "", nil)
@@ -548,7 +549,9 @@ func TestStreamValueView(t *testing.T) {
 	stream, err := client.Get(server.URL + "/stream/test/stream_key")
 	require.NoError(t, err)
 	defer stream.Body.Close()
+
 	events := bufio.NewReader(stream.Body)
+
 	for value := range 3 {
 		event, err := events.ReadString('\n')
 		require.NoError(t, err)
