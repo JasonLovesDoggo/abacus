@@ -110,6 +110,7 @@ func CloseStream(dbKey string) {
 	ValueEventServer.Mu.Lock()
 	clients := ValueEventServer.TotalClients[dbKey]
 	delete(ValueEventServer.TotalClients, dbKey)
+
 	for clientChan := range clients {
 		close(clientChan)
 	}
