@@ -18,6 +18,7 @@ func startPprofServer(ctx context.Context) {
 	if !envIs("PPROF_ENABLED", "true") {
 		return
 	}
+
 	runtime.SetBlockProfileRate(int(time.Millisecond))
 	runtime.SetMutexProfileFraction(100)
 	utils.ServeUntil(ctx, "pprof", getEnv("PPROF_ADDR", ":6060"), pprofHandler())
@@ -30,5 +31,6 @@ func pprofHandler() http.Handler {
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
 	return mux
 }

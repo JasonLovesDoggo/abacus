@@ -24,12 +24,14 @@ var (
 // unknown.
 func generatorFor(font string) (*badge.Generator, error) {
 	key := font
+
 	if _, ok := lib.FontMap[font]; !ok {
 		key = "verdana" // user input must not become a map key
 	}
 
 	generatorsMu.Lock()
 	defer generatorsMu.Unlock()
+
 	if generator, ok := generators[key]; ok {
 		return generator, nil
 	}
@@ -38,11 +40,14 @@ func generatorFor(font string) (*badge.Generator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("font error: failed to find font '%s': %w", font, err)
 	}
+
 	generator, err := badge.NewGenerator(path)
 	if err != nil {
 		return nil, fmt.Errorf("badge generator error: failed to initialize badge generator: %w", err)
 	}
+
 	generators[key] = generator
+
 	return generator, nil
 }
 
@@ -85,9 +90,11 @@ func GenerateBadge(c *gin.Context, count int64) ([]byte, error) {
 	case "flat", "flat-square", "plastic", "flat-simple", "flat-square-simple", "plastic-simple":
 	default:
 		fallback := "flat"
+
 		if badge.IsSimpleStyle(style) {
 			fallback = "flat-simple"
 		}
+
 		log.Printf("Unknown badge style '%s', defaulting to %s", style, fallback)
 		style = fallback
 	}

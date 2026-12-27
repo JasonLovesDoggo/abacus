@@ -57,10 +57,12 @@ func TestClientsThatLeaveAtOnceAreForgotten(t *testing.T) {
 				if resp, err := a.client.Do(req); err == nil {
 					resp.Body.Close()
 				}
+
 				cancel()
 			}
 		})
 	}
+
 	wg.Wait()
 	expectSubscribers(t, 0)
 }

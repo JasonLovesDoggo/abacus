@@ -20,8 +20,10 @@ func connectRedis() {
 		if err != nil {
 			log.Fatalf("Failed to start miniredis: %v", err)
 		}
+
 		log.Println("Using miniredis for testing")
 		Client = redis.NewClient(&redis.Options{Addr: server.Addr()})
+
 		return
 	}
 
@@ -29,6 +31,7 @@ func connectRedis() {
 	if db < 0 || db > 16 {
 		log.Fatalf("Redis DB must be between 0-16: %v", db)
 	}
+
 	options := poolOpts(db)
 	log.Println("Listening to redis on: " + options.Addr)
 	Client = redis.NewClient(options)

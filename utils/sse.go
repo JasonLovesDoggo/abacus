@@ -22,14 +22,18 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 	client := make(chan int, 100)
 	v.mu.Lock()
 	defer v.mu.Unlock()
+
 	if v.closed {
 		close(client)
 		return client
 	}
+
 	if v.clients[key] == nil {
 		v.clients[key] = make(map[chan int]bool)
 	}
+
 	v.clients[key][client] = true
+
 	return client
 }
 
@@ -38,11 +42,14 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 func (v *ValueEvent) Unsubscribe(key string, client chan int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+
 	if !v.clients[key][client] {
 		return
 	}
+
 	delete(v.clients[key], client)
 	close(client)
+
 	if len(v.clients[key]) == 0 {
 		delete(v.clients, key)
 	}
@@ -63,6 +70,7 @@ func (v *ValueEvent) Send(key string, value int) {
 		}
 	}
 	v.mu.RUnlock()
+
 	for _, client := range slow {
 		SSEClientDrops.Inc()
 		v.Unsubscribe(key, client)
@@ -81,6 +89,7 @@ func (v *ValueEvent) CloseAll() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.closed = true
+
 	for key := range v.clients {
 		v.close(key)
 	}
@@ -90,6 +99,7 @@ func (v *ValueEvent) close(key string) {
 	for client := range v.clients[key] {
 		close(client)
 	}
+
 	delete(v.clients, key)
 }
 
@@ -97,8 +107,10 @@ func (v *ValueEvent) close(key string) {
 func (v *ValueEvent) Count() (keys, clients int) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
+
 	for _, c := range v.clients {
 		clients += len(c)
 	}
+
 	return len(v.clients), clients
 }

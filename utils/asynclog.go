@@ -20,9 +20,11 @@ type AsyncWriter struct {
 func (w *AsyncWriter) Write(line []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
 	if len(w.buf)+len(line) <= maxBufferedLog {
 		w.buf = append(w.buf, line...)
 	}
+
 	return len(line), nil
 }
 
@@ -32,6 +34,7 @@ func (w *AsyncWriter) run(out io.Writer) {
 		w.mu.Lock()
 		full, w.buf = w.buf, full[:0]
 		w.mu.Unlock()
+
 		if len(full) > 0 {
 			_, _ = out.Write(full)
 		}
@@ -41,5 +44,6 @@ func (w *AsyncWriter) run(out io.Writer) {
 func DefaultAsyncStdout() *AsyncWriter {
 	w := &AsyncWriter{}
 	go w.run(os.Stdout)
+
 	return w
 }

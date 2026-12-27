@@ -57,6 +57,7 @@ func NewGenerator(fontPath string) (*Generator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to read font file: %w", err)
 	}
+
 	ttfFont, err := truetype.Parse(fontData)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse font: %w", err)
@@ -99,17 +100,21 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid background color: %w", err)
 	}
+
 	textColor := "#fff"
+
 	if params.TextColor != "" {
 		textColor, err = ValidateColor(params.TextColor)
 		if err != nil {
 			return nil, fmt.Errorf("invalid text color: %w", err)
 		}
 	}
+
 	tmpl, exists := templates[style]
 	if !exists {
 		return nil, fmt.Errorf("unknown badge style: %s", style)
 	}
+
 	fontSize := params.FontSize
 	if fontSize <= 0 {
 		fontSize = defaultFontSize
@@ -117,6 +122,7 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 
 	// Padding grows with the text to keep the badge's proportions
 	paddingH, paddingV := fontSize*0.75, fontSize*0.45
+
 	if math.IsNaN(fontSize) {
 		paddingH, paddingV = 8, 5
 	}
@@ -125,6 +131,7 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 	textHeight := metrics.ascent + metrics.descent
 	leftWidth := g.textWidth(metrics, params.LeftText) + (paddingH * 2)
 	rightWidth := g.textWidth(metrics, params.RightText) + (paddingH * 2)
+
 	// float64() keeps Go from fusing the multiplication into the addition, which
 	// gives other last digits on some CPUs.
 	height := float64(textHeight*lineSpacing) + (paddingV * 2)

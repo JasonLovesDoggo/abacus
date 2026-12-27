@@ -24,6 +24,7 @@ func (s *slowTrips) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pr
 	return func(ctx context.Context, cmds []redis.Cmder) error {
 		s.count.Add(1)
 		time.Sleep(10 * time.Millisecond)
+
 		return next(ctx, cmds)
 	}
 }
@@ -31,8 +32,10 @@ func (s *slowTrips) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pr
 func TestBatcherSharesTripsAndKeepsRepliesApart(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	defer client.Close()
+
 	trips := &slowTrips{}
 	client.AddHook(trips)
+
 	b := NewBatcher(client)
 
 	ctx := context.Background()
@@ -51,6 +54,7 @@ func TestBatcherSharesTripsAndKeepsRepliesApart(t *testing.T) {
 			require.EqualValues(t, i, incr.Val())
 		})
 	}
+
 	requests.Wait()
 	require.Less(t, trips.count.Load(), int64(50))
 	require.Zero(t, b.trips)
@@ -60,8 +64,14 @@ func TestEveryoneOnAFailedTripIsTold(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer silent.Close()
-	client := redis.NewClient(&redis.Options{Addr: silent.Addr().String(), ReadTimeout: 10 * time.Millisecond, MaxRetries: 1})
+
+	client := redis.NewClient(&redis.Options{
+		Addr:        silent.Addr().String(),
+		ReadTimeout: 10 * time.Millisecond,
+		MaxRetries:  1,
+	})
 	defer client.Close()
+
 	b := NewBatcher(client)
 
 	var requests sync.WaitGroup
@@ -70,6 +80,7 @@ func TestEveryoneOnAFailedTripIsTold(t *testing.T) {
 			require.Error(t, b.Do(func(p redis.Pipeliner) { p.Incr(context.Background(), "key") }))
 		})
 	}
+
 	requests.Wait()
 	require.Zero(t, b.trips)
 }

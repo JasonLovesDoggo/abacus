@@ -31,6 +31,7 @@ func InitializeStatsManager(client *redis.Client) {
 			sm.Save()
 		}
 	}()
+
 	StatsManager = sm
 }
 
@@ -46,6 +47,7 @@ func (sm *StatManager) Save() {
 	counts := sm.counts
 	sm.counts = make(map[string]int64)
 	sm.mu.Unlock()
+
 	if len(counts) == 0 {
 		return
 	}
@@ -57,11 +59,14 @@ func (sm *StatManager) Save() {
 		pipe.IncrBy(ctx, "stats:"+path, count)
 		total += count
 	}
+
 	pipe.IncrBy(ctx, "stats:Total", total)
+
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Printf("Error saving stats, will try again: %v", err)
 		sm.mu.Lock()
 		defer sm.mu.Unlock()
+
 		for path, count := range counts {
 			sm.counts[path] += count
 		}

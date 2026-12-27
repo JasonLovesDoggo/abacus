@@ -39,8 +39,10 @@ func (b *Batcher) Do(add func(redis.Pipeliner)) error {
 	if b.next == nil {
 		b.next = &batch{pipe: b.client.Pipeline(), done: make(chan struct{})}
 	}
+
 	mine := b.next
 	add(mine.pipe)
+
 	leave := b.trips < maxTrips
 	if leave {
 		b.trips++
@@ -51,12 +53,15 @@ func (b *Batcher) Do(add func(redis.Pipeliner)) error {
 	if leave {
 		b.send(mine)
 	}
+
 	<-mine.done
+
 	return mine.err
 }
 
 func (b *Batcher) send(current *batch) {
 	_, err := current.pipe.Exec(context.Background())
+
 	// If the round trip fails, go-redis can leave commands without an error,
 	// as if the reply was 0. An error that Redis replied with is only about one
 	// command, which has it.
@@ -72,7 +77,9 @@ func (b *Batcher) send(current *batch) {
 		b.trips--
 	}
 	b.mu.Unlock()
+
 	close(current.done)
+
 	if waiting != nil {
 		go b.send(waiting)
 	}

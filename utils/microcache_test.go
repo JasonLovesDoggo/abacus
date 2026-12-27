@@ -42,6 +42,7 @@ func TestGetCacheReadsAgainOnlyWhenItHasTo(t *testing.T) {
 				read := counting(test.err)
 				_, _ = c.Fetch("key", read)
 				time.Sleep(test.wait)
+
 				got, err := c.Fetch("key", read)
 				require.Equal(t, test.want, got)
 				require.Equal(t, test.err, err)
@@ -60,6 +61,7 @@ func TestGetCacheReadsOnceForEveryoneWaiting(t *testing.T) {
 			time.Sleep(time.Second)
 			return read(key)
 		}
+
 		var waiting sync.WaitGroup
 		for range 50 {
 			waiting.Go(func() {
@@ -68,6 +70,7 @@ func TestGetCacheReadsOnceForEveryoneWaiting(t *testing.T) {
 				require.EqualValues(t, 1, got)
 			})
 		}
+
 		waiting.Wait()
 		require.EqualValues(t, 1, c.Misses.Load())
 		require.EqualValues(t, 49, c.Hits.Load())
@@ -82,10 +85,13 @@ func TestFullGetCacheForgetsExpiredEntries(t *testing.T) {
 				_, _ = c.Fetch(prefix+strconv.Itoa(i), counting(nil))
 			}
 		}
+
 		fill("old", 90)
 		time.Sleep(2 * time.Second)
+
 		fill("new", 9)
 		require.Equal(t, 99, c.Size(), "swept before it was full")
+
 		fill("newer", 2)
 		require.Equal(t, 11, c.Size())
 		require.EqualValues(t, 90, c.Evicted.Load())
