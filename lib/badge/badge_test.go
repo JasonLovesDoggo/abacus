@@ -234,6 +234,7 @@ func TestTextMetricsMatchFace(t *testing.T) {
 	for r := ' '; r <= '~'; r++ {
 		ascii.WriteRune(r)
 	}
+
 	texts := []string{"", "counter", "1234567", ascii.String(), "žluťoučký Привет 訪問 👋 e\u0301", "bad\xff\xc3utf8\x00"}
 
 	fonts, err := filepath.Glob("../../assets/fonts/*.ttf")
@@ -265,13 +266,16 @@ func TestLargeFontSizeAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	_, err = g.Generate(Params{LeftText: "counter", RightText: "1234567", Color: "007ec6", FontSize: 300}, "flat")
 	runtime.ReadMemStats(&after)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
 		t.Errorf("a 300pt badge allocated %d bytes, want at most 1 MiB", got)
 	}
