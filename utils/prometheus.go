@@ -64,11 +64,17 @@ var Prom = struct {
 func registerSSEDrops(registry *prometheus.Registry) {
 	registry.MustRegister(
 		prometheus.NewCounterFunc(
-			prometheus.CounterOpts{Name: "abacus_sse_client_drops_total", Help: "SSE client channels evicted because they were full (slow consumer)."},
+			prometheus.CounterOpts{
+				Name: "abacus_sse_client_drops_total",
+				Help: "SSE client channels evicted because they were full (slow consumer).",
+			},
 			func() float64 { return float64(SSEClientDrops.Load()) },
 		),
 		prometheus.NewCounterFunc(
-			prometheus.CounterOpts{Name: "abacus_sse_message_drops_total", Help: "SSE broadcast messages dropped because the fan-out queue was full."},
+			prometheus.CounterOpts{
+				Name: "abacus_sse_message_drops_total",
+				Help: "SSE broadcast messages dropped because the fan-out queue was full.",
+			},
 			func() float64 { return float64(SSEMessageDrops.Load()) },
 		),
 	)
