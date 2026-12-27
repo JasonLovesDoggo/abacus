@@ -14,9 +14,11 @@ func TestCloseStreamDuringUpdates(t *testing.T) {
 		for range 199 {
 			ValueEventServer.Subscribe(key)
 		}
+
 		for n := range 50 {
 			SetStream(key, n)
 		}
+
 		<-first // updates are going out now
 		CloseStream(key)
 	}
