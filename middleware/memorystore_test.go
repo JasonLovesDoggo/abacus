@@ -20,11 +20,13 @@ import (
 func TestMemoryStoreMatchesRedisStore(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	defer client.Close()
+
 	want := ratelimit.RedisStore(&ratelimit.RedisOptions{RedisClient: client, Rate: rate * time.Second, Limit: limit})
 	got := newMemoryStore()
 
 	c, _ := gin.CreateTestContext(nil)
 	c.Request = httptest.NewRequest("GET", "/", nil)
+
 	for i := range 3 * limit {
 		for _, key := range []string{"a", "b" + strconv.Itoa(i%2)} {
 			w, g := want.Limit(key, c), got.Limit(key, c)
@@ -38,9 +40,11 @@ func TestMemoryStoreMatchesRedisStore(t *testing.T) {
 func TestMemoryStoreWindow(t *testing.T) {
 	s := &memoryStore{clients: make(map[string]client)}
 	at := func(second int64) ratelimit.Info { return s.limit("ip", time.Unix(second, 0)) }
+
 	for i := range int64(limit) {
 		require.False(t, at(100+i/10).RateLimited)
 	}
+
 	// The last allowed request was at 102, so it stays shut until 112.
 	require.True(t, at(111).RateLimited)
 	require.EqualValues(t, 112, at(111).ResetTime.Unix())
@@ -64,6 +68,7 @@ func TestMemoryStoreAllowsExactlyTheLimitAtOnce(t *testing.T) {
 			}
 		})
 	}
+
 	wg.Wait()
 	require.EqualValues(t, limit, allowed.Load())
 }
