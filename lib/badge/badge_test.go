@@ -223,9 +223,12 @@ func faceMetrics(g *Generator, size float64, text string) (width, ascent, descen
 		if !ok {
 			adv, _ = face.GlyphAdvance('?')
 		}
+
 		sum += adv
 	}
+
 	m := face.Metrics()
+
 	return float64(sum) / 64, float64(m.Ascent) / 64, float64(m.Descent) / 64
 }
 
@@ -241,18 +244,23 @@ func TestTextMetricsMatchFace(t *testing.T) {
 	if err != nil || len(fonts) == 0 {
 		t.Fatalf("no fonts found: %v", err)
 	}
+
 	for _, path := range fonts {
 		g, err := NewGenerator(path)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		// Below 8pt freetype's hinter panics on some glyphs of some fonts.
 		for _, size := range []float64{8, 9.5, 10, 11, 12, 13.37, 14, 16, 20, 24, 30, 48, 72, math.NaN()} {
 			for _, text := range texts {
 				m := g.metricsFor(size)
 				width, ascent, descent := faceMetrics(g, size, text)
 				if got := g.textWidth(m, text); got != width || m.ascent != ascent || m.descent != descent {
-					t.Errorf("%s at %vpt, %q: got %v %v %v, want %v %v %v", filepath.Base(path), size, text, got, m.ascent, m.descent, width, ascent, descent)
+					t.Errorf("%s at %vpt, %q: got %v %v %v, want %v %v %v",
+						filepath.Base(path), size, text,
+						got, m.ascent, m.descent,
+						width, ascent, descent)
 				}
 			}
 		}

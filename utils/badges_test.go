@@ -83,13 +83,16 @@ func TestBadgeOutput(t *testing.T) {
 			return renderBadge(t, test.query, test.count)
 		}()
 		got := fmt.Sprintf("%.6x", sha256.Sum256(svg))
+
 		if strings.HasSuffix(test.want, ".svg") {
 			file, err := os.ReadFile("utils/testdata/" + test.want)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			test.want = fmt.Sprintf("%.6x", sha256.Sum256(file))
 		}
+
 		if got != test.want {
 			t.Errorf("{%q, %d, %q}, want %s:\n%s", test.query, test.count, got, test.want, svg)
 		}
@@ -98,11 +101,13 @@ func TestBadgeOutput(t *testing.T) {
 
 func renderBadge(t *testing.T, query string, count int64) []byte {
 	t.Helper()
+
 	c := &gin.Context{Request: httptest.NewRequest("GET", "/?"+query, nil)}
 	svg, err := GenerateBadge(c, count)
 	if err != nil {
 		t.Errorf("%s: %v", query, err)
 	}
+
 	return svg
 }
 
@@ -112,11 +117,13 @@ func TestGenerateBadgeConcurrently(t *testing.T) {
 	t.Chdir("..") // the fonts are found relative to the working directory
 
 	queries := []string{"", "fontsize=NaN", "font=arial&style=plastic", "text=%C5%BElu%C5%A5&fontsize=12.5"}
+
 	// At this size a character's width depends on its place in the text.
 	queries = append(queries, "font=arial-bold&fontsize=1e8")
 	for i := range 50 { // more sizes than are cached
 		queries = append(queries, fmt.Sprintf("fontsize=%d", 20+i))
 	}
+
 	want := make([][]byte, len(queries))
 	for i, query := range queries {
 		want[i] = renderBadge(t, query, 42)
@@ -133,6 +140,7 @@ func TestGenerateBadgeConcurrently(t *testing.T) {
 			}
 		})
 	}
+
 	wg.Wait()
 }
 
@@ -142,16 +150,22 @@ func TestBadgeCacheIsBounded(t *testing.T) {
 	heap := func() uint64 {
 		runtime.GC()
 		runtime.GC()
+
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
+
 		return m.HeapAlloc
 	}
+
 	renderBadge(t, "", 42) // load the font
+
 	before := heap()
+
 	for i := range 4000 {
 		renderBadge(t, fmt.Sprintf("fontsize=%g", 8+float64(i)/64), 42)
 		renderBadge(t, "fontsize=NaN", 42)
 	}
+
 	if after := heap(); after > before+1<<20 {
 		t.Errorf("4000 font sizes and 4000 times NaN retained %d KiB, want at most 1 MiB", (after-before)>>10)
 	}
