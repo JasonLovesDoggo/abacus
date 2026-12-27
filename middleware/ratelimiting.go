@@ -24,6 +24,7 @@ func keyFunc(c *gin.Context) string {
 }
 func errorHandler(c *gin.Context, info ratelimit.Info) {
 	wait := time.Until(info.ResetTime)
+
 	// Whole seconds, rounded up. It has to come before the body, which sends
 	// the headers. beforeResponse has already set the RateLimit-* ones.
 	c.Header("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
