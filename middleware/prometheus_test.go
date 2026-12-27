@@ -105,6 +105,7 @@ func TestPrometheus_UnmatchedRoutesBucketedTogether(t *testing.T) {
 // The method comes from the client too, and can be any word.
 func TestPrometheus_UnknownMethodsBucketedTogether(t *testing.T) {
 	resetMetric()
+
 	r := newTestRouterWithRoutes()
 
 	for i := 0; i < 50; i++ {
