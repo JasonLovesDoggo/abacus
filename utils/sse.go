@@ -36,10 +36,12 @@ func (v *ValueEvent) Subscribe(key string) chan int {
 	client := make(chan int, 100)
 	v.Mu.Lock()
 	defer v.Mu.Unlock()
+
 	if v.closed {
 		close(client)
 		return client
 	}
+
 	if v.TotalClients[key] == nil {
 		v.TotalClients[key] = make(map[chan int]bool)
 	}

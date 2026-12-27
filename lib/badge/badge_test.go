@@ -223,6 +223,7 @@ func faceMetrics(g *Generator, size float64, text string) (width, ascent, descen
 		if !ok {
 			adv, _ = face.GlyphAdvance('?')
 		}
+
 		sum += adv
 	}
 
