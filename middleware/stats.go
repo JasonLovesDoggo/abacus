@@ -1,38 +1,18 @@
 package middleware
 
 import (
-	"log"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
 	"pkg.jsn.cam/abacus/utils"
 )
 
-func formatPath(path string) string {
-	if len(path) == 0 {
-		return ""
-	}
-	parts := strings.SplitN(path[1:], "/", 2)
-	if len(parts) == 0 {
-		return ""
-	}
-	return parts[0]
-}
-
+// Stats counts requests by the first part of their path, such as "hit".
 func Stats() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if utils.StatsManager == nil {
-			log.Fatal("StatsManager not initialized. Call InitializeStatsManager first")
-		}
-
-		path := formatPath(c.Request.URL.Path)
-		if path == "" {
-			c.Next()
-			return
-		}
-
-		utils.StatsManager.RecordStat(path, 1)
-
+		action, _, _ := strings.Cut(strings.TrimPrefix(c.Request.URL.Path, "/"), "/")
+		utils.StatsManager.RecordStat(action)
 		c.Next()
 	}
 }
