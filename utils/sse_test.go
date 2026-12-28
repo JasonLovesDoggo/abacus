@@ -28,25 +28,17 @@ func TestCloseDuringUpdates(t *testing.T) {
 	}
 }
 
-func TestSlowClientIsDropped(t *testing.T) {
+func TestSlowClientGetsTheNewestValue(t *testing.T) {
 	v := NewValueEventServer()
 	slow, other := v.Subscribe("key"), v.Subscribe("other")
 
-	for n := range 101 { // one more than fits
+	for n := range 1000 {
 		v.Send("key", n)
 	}
 
-	var got []int
-	for n := range slow {
-		got = append(got, n)
-	}
-
-	require.Len(t, got, 100)
+	require.Equal(t, 999, <-slow)
+	require.Empty(t, slow)
 	require.Empty(t, other)
-
-	keys, clients := v.Count()
-	require.Equal(t, 1, keys)
-	require.Equal(t, 1, clients)
 }
 
 func TestStreamsOpenedDuringShutdownEnd(t *testing.T) {
