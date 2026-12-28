@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// hexColor matches #RGB and #RRGGBB.
+var hexColor = regexp.MustCompile(`^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
+
 // ValidateColor checks if the color is valid and returns a properly formatted hex color
 func ValidateColor(color string) (string, error) {
 	if len(color) == 0 {
@@ -21,9 +24,7 @@ func ValidateColor(color string) (string, error) {
 		color = "#" + color
 	}
 
-	// Check if it's a valid hex code format (either #RGB or #RRGGBB)
-	hexRegex := regexp.MustCompile(`^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
-	if !hexRegex.MatchString(color) {
+	if !hexColor.MatchString(color) {
 		return "", fmt.Errorf("'%s' is not a valid hex color (should be like 'fff' or 'ff5500')", strings.TrimPrefix(color, "#"))
 	}
 

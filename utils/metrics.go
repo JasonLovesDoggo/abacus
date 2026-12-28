@@ -9,7 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// SSE drop counters. Read by the Prometheus gauge funcs in prometheus.go.
+// SSE drop counters. Exported by the counter funcs in prometheus.go.
 var (
 	SSEClientDrops  atomic.Int64
 	SSEMessageDrops atomic.Int64

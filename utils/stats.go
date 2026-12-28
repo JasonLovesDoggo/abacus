@@ -21,7 +21,6 @@ const (
 
 var (
 	Total        int64 = 0
-	ServerClose        = make(chan bool, 1)
 	StatsManager *StatManager
 )
 
@@ -68,10 +67,12 @@ func (sm *StatManager) RecordStat(path string, count int64) {
 				maxPaths))
 		}
 
-		// Create new counter
-		val = new(int64)
-		sm.stats.Store(path, val)
-		sm.pathCount.Add(1)
+		// Another request may have added the counter since Load. Storing a
+		// second one would throw away what the first has counted.
+		val, loaded = sm.stats.LoadOrStore(path, new(int64))
+		if !loaded {
+			sm.pathCount.Add(1)
+		}
 	}
 
 	// Update path counter atomically
@@ -93,7 +94,7 @@ func (sm *StatManager) requestSave() {
 }
 
 // periodicSave saves stats every 30 seconds, or sooner when requestSave asks.
-// All non-shutdown saves run on this one goroutine.
+// All saves but the final one run on this goroutine.
 func (sm *StatManager) periodicSave() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -104,19 +105,13 @@ func (sm *StatManager) periodicSave() {
 			sm.saveStats(false)
 		case <-sm.saveReq:
 			sm.saveStats(false)
-		case _, ok := <-ServerClose:
-			if !ok {
-				// Channel was closed
-				sm.saveStats(true)
-				return
-			}
-			// Received shutdown signal
-			sm.saveStats(true)
-			// Signal completion
-			ServerClose <- true
-			return
 		}
 	}
+}
+
+// Save writes everything counted so far, however little. For shutdown.
+func (sm *StatManager) Save() {
+	sm.saveStats(true)
 }
 
 // periodicHealthCheck logs stats every minute

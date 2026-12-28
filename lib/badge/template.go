@@ -1,6 +1,7 @@
 package badge
 
-// Templates for different badge styles
+// Templates for different badge styles. parseTemplate understands only
+// {{.Name}} and {{if ne .LeftText ""}}...{{end}}.
 const (
 	// templateFlatStyle is the SVG template for flat style badges
 	templateFlatStyle = `
@@ -10,7 +11,7 @@ const (
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
   <mask id="round">
-    <rect width="{{.TotalWidth}}" height="{{.Height}}" rx="{{calcRadius .Height}}" fill="#fff"/>
+    <rect width="{{.TotalWidth}}" height="{{.Height}}" rx="{{.Radius}}" fill="#fff"/>
   </mask>
   <g mask="url(#round)">
     <rect width="{{.LeftWidth}}" height="{{.Height}}" fill="#555"/>
@@ -52,7 +53,7 @@ const (
     <stop offset="100%" stop-opacity=".1"/>
   </linearGradient>
   <mask id="round">
-    <rect width="{{.TotalWidth}}" height="{{.Height}}" rx="{{calcRadius .Height}}" fill="#fff"/>
+    <rect width="{{.TotalWidth}}" height="{{.Height}}" rx="{{.Radius}}" fill="#fff"/>
   </mask>
   <g mask="url(#round)">
     <rect width="{{.LeftWidth}}" height="{{.Height}}" fill="#555"/>
@@ -78,7 +79,7 @@ const (
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
   <mask id="round">
-    <rect width="{{.RightWidth}}" height="{{.Height}}" rx="{{calcRadius .Height}}" fill="#fff"/>
+    <rect width="{{.RightWidth}}" height="{{.Height}}" rx="{{.Radius}}" fill="#fff"/>
   </mask>
   <g mask="url(#round)">
     <rect width="{{.RightWidth}}" height="{{.Height}}" fill="{{.Color}}"/>
@@ -111,7 +112,7 @@ const (
     <stop offset="100%" stop-opacity=".1"/>
   </linearGradient>
   <mask id="round">
-    <rect width="{{.RightWidth}}" height="{{.Height}}" rx="{{calcRadius .Height}}" fill="#fff"/>
+    <rect width="{{.RightWidth}}" height="{{.Height}}" rx="{{.Radius}}" fill="#fff"/>
   </mask>
   <g mask="url(#round)">
     <rect width="{{.RightWidth}}" height="{{.Height}}" fill="{{.Color}}"/>

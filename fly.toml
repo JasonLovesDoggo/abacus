@@ -9,6 +9,11 @@ primary_region = "yyz"
 [build]
 dockerfile = "Dockerfile"
 
+# Rate limit by the address Fly sees, not by X-Forwarded-For, which clients can
+# set to anything. Unset this if a CDN or another proxy goes in front of Fly.
+[env]
+CLIENT_IP_HEADER = "Fly-Client-IP"
+
 [http_service]
 internal_port = 8080
 force_https = true
