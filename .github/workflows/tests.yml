@@ -38,7 +38,9 @@ jobs:
         uses: grafana/setup-k6-action@v1
 
       - name: Run Unit tests
-        run: go test ./...
+        env:
+          TESTING: "true" # without it, the main package's tests exit at once
+        run: go test -race ./...
 
       - name: Start Abacus server
         run: |
