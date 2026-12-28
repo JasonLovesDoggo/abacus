@@ -84,3 +84,14 @@ func TestEveryoneOnAFailedTripIsTold(t *testing.T) {
 	requests.Wait()
 	require.Zero(t, b.trips)
 }
+
+func TestARefusedLoginIsAFailedTrip(t *testing.T) {
+	server := miniredis.RunT(t)
+	server.RequireAuth("right")
+
+	client := redis.NewClient(&redis.Options{Addr: server.Addr(), Password: "wrong"})
+	defer client.Close()
+
+	err := NewBatcher(client).Do(func(p redis.Pipeliner) { p.Incr(context.Background(), "key") })
+	require.Error(t, err)
+}

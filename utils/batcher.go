@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -60,13 +61,16 @@ func (b *Batcher) Do(add func(redis.Pipeliner)) error {
 }
 
 func (b *Batcher) send(current *batch) {
-	_, err := current.pipe.Exec(context.Background())
+	cmds, err := current.pipe.Exec(context.Background())
 
 	// If the round trip fails, go-redis can leave commands without an error,
 	// as if the reply was 0. An error that Redis replied with is only about one
-	// command, which has it.
+	// command, which has it, unless Redis refused the connection itself.
 	var reply redis.Error
-	if !errors.As(err, &reply) {
+	aboutOneCommand := errors.As(err, &reply) && slices.ContainsFunc(cmds, func(cmd redis.Cmder) bool {
+		return cmd.Err() != nil
+	})
+	if !aboutOneCommand {
 		current.err = err
 	}
 
