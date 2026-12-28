@@ -90,8 +90,8 @@ func initGetCache() {
 	}
 
 	maxEntries, err := strconv.Atoi(getEnv("GET_CACHE_MAX_ENTRIES", "100000"))
-	if err != nil {
-		log.Fatalf("GET_CACHE_MAX_ENTRIES: %v", err)
+	if err != nil || maxEntries < 1 {
+		log.Fatal("GET_CACHE_MAX_ENTRIES must be a number above 0")
 	}
 
 	utils.InitGetCache(ttl, maxEntries)
