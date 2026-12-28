@@ -15,6 +15,7 @@ import (
 
 func CreateRouter() *gin.Engine {
 	utils.InitializeStatsManager(Client)
+	batcher = utils.NewBatcher(Client)
 
 	// Requests don't wait for their line in the access log to be written.
 	gin.DefaultWriter = utils.DefaultAsyncStdout()
