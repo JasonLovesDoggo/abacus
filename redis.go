@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
+	"net"
 	"os"
 	"strconv"
 	"time"
@@ -11,6 +14,8 @@ import (
 )
 
 var Client *redis.Client
+
+type dialer = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // connectRedis sets Client. With TESTING=true it uses a Redis that lives in
 // this process and is empty at every start.
@@ -33,6 +38,7 @@ func connectRedis() {
 	}
 
 	options := poolOpts(db)
+	options.Dialer = giveUpOnTimeout(redis.NewDialer(options))
 	log.Println("Listening to redis on: " + options.Addr)
 	Client = redis.NewClient(options)
 }
@@ -46,8 +52,10 @@ func poolOpts(db int) *redis.Options {
 		Password: os.Getenv("REDIS_PASSWORD"),
 		DB:       db,
 
-		// The default of 10 timed out tens of thousands of times a day.
-		PoolSize:     100,
+		// Usually about 10 are open. But after this many failed dials, go-redis
+		// fails every request, and looks for Redis only about once a second. An
+		// outage of 10s has about 180.
+		PoolSize:     300,
 		MinIdleConns: 10,
 
 		ReadTimeout:  500 * time.Millisecond,
@@ -60,9 +68,22 @@ func poolOpts(db int) *redis.Options {
 		MaxRetryBackoff: 100 * time.Millisecond,
 
 		// PoolTimeout doesn't cover dialing. The defaults, 5 tries of 5s, let a
-		// request hang for 25s. 1.5s leaves room for one lost SYN, which TCP
-		// resends after 1s. DialerRetries counts every try, so 1 is no retry.
-		DialTimeout:   1500 * time.Millisecond,
+		// request hang for 25s. DialerRetries counts every try, so 1 is no retry.
+		DialTimeout:   time.Second,
 		DialerRetries: 1,
+	}
+}
+
+// giveUpOnTimeout stops go-redis from dialing twice for one request when Redis
+// can't be reached. Go has two errors for a dial that timed out, and which one
+// comes back is up to chance. go-redis dials again after only one of them.
+func giveUpOnTimeout(dial dialer) dialer {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			err = context.DeadlineExceeded
+		}
+
+		return conn, err
 	}
 }
