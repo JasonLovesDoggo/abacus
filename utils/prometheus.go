@@ -37,7 +37,7 @@ var (
 
 	SSEClientDrops = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "abacus_sse_client_drops_total",
-		Help: "SSE client channels evicted because they were full (slow consumer).",
+		Help: "SSE clients disconnected because they stopped reading.",
 	})
 )
 

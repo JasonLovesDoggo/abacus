@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -151,25 +150,45 @@ func StreamValueView(c *gin.Context) {
 
 	value, err := Client.Get(ctx, dbKey).Int()
 	if err == nil {
-		sendEvent(c.Writer, value)
-		c.Writer.Flush()
+		if !sendEvent(c.Writer, value) {
+			return
+		}
 	} else if !errors.Is(err, redis.Nil) {
 		log.Printf("Reading %s for a new stream failed: %v", dbKey, err)
 	}
 
-	c.Stream(func(w io.Writer) bool {
+	for {
 		select {
 		case <-c.Request.Context().Done():
-			return false
+			return
 		case value, open := <-updates:
-			return open && sendEvent(w, value) == nil
+			if !open || !sendEvent(c.Writer, value) {
+				return
+			}
 		}
-	})
+	}
 }
 
-func sendEvent(w io.Writer, value int) error {
+// streamTimeout is how long a client can take nothing at all before its stream
+// ends. A slow client keeps its stream, and skips values.
+var streamTimeout = 30 * time.Second
+
+// sendEvent returns false if the client is gone or stuck.
+func sendEvent(w http.ResponseWriter, value int) bool {
+	start := time.Now()
+	conn := http.NewResponseController(w)
+	conn.SetWriteDeadline(start.Add(streamTimeout))
+
 	_, err := fmt.Fprintf(w, "data: {\"value\":%d}\n\n", value)
-	return err
+	conn.Flush()
+	conn.SetWriteDeadline(time.Time{}) // or HTTP/2 ends the stream even if nothing is waiting
+
+	if time.Since(start) >= streamTimeout {
+		utils.SSEClientDrops.Inc()
+		return false
+	}
+
+	return err == nil
 }
 
 func CreateRandomView(c *gin.Context) {

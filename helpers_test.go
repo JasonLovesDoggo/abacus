@@ -65,7 +65,17 @@ func newAPI(t *testing.T) api {
 }
 
 func serve(t *testing.T, router http.Handler) api {
-	server := httptest.NewServer(router)
+	server := httptest.NewUnstartedServer(router)
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetUnencryptedHTTP2(true) // like the real server
+
+	server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		conn.(*net.TCPConn).SetWriteBuffer(64 << 10) // so that tests can fill it
+		return ctx
+	}
+
+	server.Start()
 	t.Cleanup(server.Close)
 
 	return connect(t, server.URL)

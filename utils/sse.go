@@ -16,10 +16,10 @@ func NewValueEventServer() *ValueEvent {
 }
 
 // Subscribe registers a client for updates to key. Pass the channel to
-// Unsubscribe when done. It is closed if the counter is deleted or the client
-// falls too far behind.
+// Unsubscribe when done. It is closed if the counter is deleted. It only holds
+// the newest value, so a slow client skips the ones in between.
 func (v *ValueEvent) Subscribe(key string) chan int {
-	client := make(chan int, 100)
+	client := make(chan int, 1)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
@@ -56,24 +56,23 @@ func (v *ValueEvent) Unsubscribe(key string, client chan int) {
 }
 
 // Send passes a new value on to the clients of a counter. It never waits for
-// them: a client that is too far behind is dropped.
+// them: a value that a client hasn't picked up yet is replaced.
 func (v *ValueEvent) Send(key string, value int) {
 	// Hold the lock while sending. Channels are closed under the write lock, and
 	// sending on a closed channel panics.
 	v.mu.RLock()
-	var slow []chan int
+	defer v.mu.RUnlock()
+
 	for client := range v.clients[key] {
 		select {
-		case client <- value:
+		case <-client: // still waiting, so out of date
 		default:
-			slow = append(slow, client)
 		}
-	}
-	v.mu.RUnlock()
 
-	for _, client := range slow {
-		SSEClientDrops.Inc()
-		v.Unsubscribe(key, client)
+		select {
+		case client <- value:
+		default: // another hit just sent its value
+		}
 	}
 }
 
