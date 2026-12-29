@@ -9,6 +9,10 @@ primary_region = "yyz"
 [build]
 dockerfile = "Dockerfile"
 
+[env]
+# One thread is enough, and uses less CPU than passing work between two.
+GOMAXPROCS = "1"
+
 [http_service]
 internal_port = 8080
 force_https = true
