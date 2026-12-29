@@ -12,6 +12,9 @@ dockerfile = "Dockerfile"
 [env]
 # One thread is enough, and uses less CPU than passing work between two.
 GOMAXPROCS = "1"
+# Keeps Go's monitor thread out of its deep sleep. Requests kept waking it up,
+# which took over a tenth of the CPU. The trace is one log line every 23 days.
+GODEBUG = "schedtrace=2000000000"
 
 [http_service]
 internal_port = 8080
