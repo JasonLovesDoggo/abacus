@@ -205,12 +205,13 @@ func initSentry() {
 
 	// One-line wire check on startup. If this never shows up in Sentry, the
 	// DSN/network is broken; otherwise error capture is wired correctly.
+	// The SDK sends it in the background. Don't Flush here: that holds up
+	// listening for as long as Sentry takes to answer.
 	sentry.WithScope(func(scope *sentry.Scope) {
 		scope.SetTag("smoke_test", "startup")
 		scope.SetLevel(sentry.LevelInfo)
 		sentry.CaptureMessage("abacus startup: sentry wire OK (release=" + Version + ")")
 	})
-	sentry.Flush(3 * time.Second)
 }
 
 func CreateRouter() *gin.Engine {
