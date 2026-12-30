@@ -215,13 +215,9 @@ func GetView(c *gin.Context) {
 		return
 	}
 
-	// Fetch via in-process micro-cache. singleflight collapses concurrent
-	// fills for the same key into one Redis GET. Misses, including the
-	// "key doesn't exist" case, are cached for the TTL window.
-	val, notFound, err := utils.GetCacheV.Fetch(dbKey, func() (string, bool, error) {
-		return utils.RedisGetThrough(context.Background(), Client, dbKey)
-	})
-	if notFound {
+	// GETEX also refreshes the TTL, so counters that are still read never expire.
+	val, err := Client.GetEx(context.Background(), dbKey, utils.BaseTTLPeriod).Result()
+	if errors.Is(err, redis.Nil) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Key not found"})
 		return
 	}
@@ -250,10 +246,8 @@ func GetShieldView(c *gin.Context) {
 		return
 	}
 
-	val, notFound, err := utils.GetCacheV.Fetch(dbKey, func() (string, bool, error) {
-		return utils.RedisGetThrough(context.Background(), Client, dbKey)
-	})
-	if notFound {
+	val, err := Client.GetEx(context.Background(), dbKey, utils.BaseTTLPeriod).Result()
+	if errors.Is(err, redis.Nil) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Key not found"})
 		return
 	}
