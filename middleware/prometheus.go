@@ -29,7 +29,8 @@ import (
 //     every unusual response gin emits (304, 405, 429, 503, …) without
 //     adding alerting signal.
 //
-//   - The "method" label is bounded by HTTP itself (~9 verbs).
+//   - The "method" label is the request's method if it matched a route, and
+//     "other" if not. Clients can send any word as the method.
 //
 // Worst-case cardinality: ~10 routes × ~5 methods × 5 status classes × 20
 // histogram buckets ≈ 5000 series. Safe.
@@ -57,13 +58,13 @@ func Prometheus() gin.HandlerFunc {
 		start := time.Now()
 		c.Next()
 
-		route := c.FullPath()
+		method, route := c.Request.Method, c.FullPath()
 		if route == "" {
-			route = "unmatched"
+			method, route = "other", "unmatched"
 		}
 
 		utils.Prom.HTTPRequestDur.
-			WithLabelValues(c.Request.Method, route, statusClass(c.Writer.Status())).
+			WithLabelValues(method, route, statusClass(c.Writer.Status())).
 			Observe(time.Since(start).Seconds())
 	}
 }
