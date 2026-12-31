@@ -5,42 +5,12 @@ import (
 	"log"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/gin-gonic/gin"
 	"pkg.jsn.cam/abacus/lib"
 
 	"pkg.jsn.cam/abacus/lib/badge"
 )
-
-type generatorCacheKey struct {
-	fontPath string
-	fontSize float64
-}
-
-var generatorCache sync.Map
-
-// getOrCreateGenerator retrieves a generator from cache or creates and caches it
-func getOrCreateGenerator(fontPath string, fontSize float64) (*badge.Generator, error) {
-	key := generatorCacheKey{fontPath: fontPath, fontSize: fontSize}
-
-	// Try to load from cache
-	if gen, ok := generatorCache.Load(key); ok {
-		return gen.(*badge.Generator), nil
-	}
-
-	// Not in cache, create a new one
-	log.Printf("Cache miss: Creating new badge generator for font: %s, size: %f", fontPath, fontSize)
-	generator, err := badge.NewGenerator(fontPath, fontSize)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize badge generator: %w", err)
-	}
-
-	// Store in cache (LoadOrStore handles race conditions)
-	actualGen, _ := generatorCache.LoadOrStore(key, generator)
-
-	return actualGen.(*badge.Generator), nil
-}
 
 func GenerateBadge(c *gin.Context, count int64) ([]byte, error) {
 	bgColor := c.DefaultQuery("bgcolor", "007ec6")
@@ -76,11 +46,9 @@ func GenerateBadge(c *gin.Context, count int64) ([]byte, error) {
 		return nil, fmt.Errorf("font error: failed to find font '%s': %w", font, err)
 	}
 
-	// Use the cached generator
-	generator, err := getOrCreateGenerator(filePath, fontSize)
+	generator, err := badge.NewGenerator(filePath, fontSize)
 	if err != nil {
-		log.Printf("Error: Failed to get/create badge generator: %v", err)
-		// Ensure errors from generator creation/retrieval are returned
+		log.Printf("Error: Failed to create badge generator: %v", err)
 		return nil, fmt.Errorf("badge generator error: %w", err)
 	}
 
