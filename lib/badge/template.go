@@ -1,5 +1,25 @@
 package badge
 
+import "html/template"
+
+var templates = map[string]*template.Template{
+	"flat":               parse(templateFlatStyle),
+	"flat-square":        parse(templateFlatSquareStyle),
+	"plastic":            parse(templatePlasticStyle),
+	"flat-simple":        parse(templateFlatSimpleStyle),
+	"flat-square-simple": parse(templateFlatSquareSimpleStyle),
+	"plastic-simple":     parse(templatePlasticSimpleStyle),
+}
+
+func parse(text string) *template.Template {
+	return template.Must(template.New("badge").Funcs(template.FuncMap{"calcRadius": calcRadius}).Parse(text))
+}
+
+// calcRadius makes the corner radius 15% of the height, between 2 and 5.
+func calcRadius(height float64) float64 {
+	return min(max(height*0.15, 2), 5)
+}
+
 // Templates for different badge styles
 const (
 	// templateFlatStyle is the SVG template for flat style badges

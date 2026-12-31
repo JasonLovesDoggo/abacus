@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"html/template"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
@@ -23,7 +23,6 @@ type Generator struct {
 	descent     float64 // in font units
 	fontSize    float64
 	dpi         float64
-	templates   map[string]*template.Template
 	paddingH    float64
 	paddingV    float64
 	lineSpacing float64
@@ -61,67 +60,39 @@ fontFamilyMap = map[string]string{
 	"JetbrainsMono.ttf":       "JetBrains Mono,Courier New,monospace",
 }
 
-// NewGenerator creates a new badge generator
-func NewGenerator(fontPath string, fontSize float64) (*Generator, error) {
-	if fontSize <= 0 {
-		fontSize = 11
+var fonts sync.Map // parsed fonts, by path
+
+// loadFont reads and parses a font the first time it is needed.
+func loadFont(path string) (*truetype.Font, error) {
+	if ttfFont, ok := fonts.Load(path); ok {
+		return ttfFont.(*truetype.Font), nil
 	}
 
-	// Load font file
-	fontData, err := os.ReadFile(fontPath)
+	fontData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read font file: %w", err)
 	}
 
-	// Parse font
 	ttfFont, err := freetype.ParseFont(fontData)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse font: %w", err)
 	}
 
-	// Determine font family from filename
-	fontFamily := determineFontFamily(fontPath)
+	fonts.Store(path, ttfFont)
 
-	// Create template functions
-	funcMap := template.FuncMap{
-		"div": func(a float64, b int) float64 {
-			return a / float64(b)
-		},
-		"divInt": func(a int, b int) int {
-			return a / b
-		},
-		"calcRadius": func(height float64) float64 {
-			// Make radius proportional to height, with min/max limits
-			radius := height * 0.15 // 15% of height
-			if radius < 2 {
-				return 2 // Minimum radius
-			}
-			if radius > 5 {
-				return 5 // Maximum radius
-			}
-			return radius
-		},
+	return ttfFont, nil
+}
+
+// NewGenerator creates a new badge generator. It is cheap: fonts and templates
+// are only loaded once.
+func NewGenerator(fontPath string, fontSize float64) (*Generator, error) {
+	if fontSize <= 0 {
+		fontSize = 11
 	}
 
-	// Load templates
-	templates := make(map[string]*template.Template)
-
-	// Create template for each style
-	styles := map[string]string{
-		"flat":               templateFlatStyle,
-		"flat-square":        templateFlatSquareStyle,
-		"plastic":            templatePlasticStyle,
-		"flat-simple":        templateFlatSimpleStyle,
-		"flat-square-simple": templateFlatSquareSimpleStyle,
-		"plastic-simple":     templatePlasticSimpleStyle,
-	}
-
-	for name, tmplString := range styles {
-		tmpl, err := template.New(name).Funcs(funcMap).Parse(tmplString)
-		if err != nil {
-			return nil, fmt.Errorf("unable to parse template for style %s: %w", name, err)
-		}
-		templates[name] = tmpl
+	ttfFont, err := loadFont(fontPath)
+	if err != nil {
+		return nil, err
 	}
 
 	// The font's ascent and descent are only exposed through a Face. At a scale
@@ -132,13 +103,15 @@ func NewGenerator(fontPath string, fontSize float64) (*Generator, error) {
 		GlyphCacheEntries: 1,
 	}).Metrics()
 
+	// Determine font family from filename
+	fontFamily := determineFontFamily(fontPath)
+
 	return &Generator{
 		font:        ttfFont,
 		ascent:      float64(metrics.Ascent),
 		descent:     float64(metrics.Descent),
 		fontSize:    fontSize,
 		dpi:         72,
-		templates:   templates,
 		paddingH:    8,          // Horizontal padding
 		paddingV:    5,          // Vertical padding
 		lineSpacing: 1.2,        // Line spacing multiplier
@@ -255,7 +228,7 @@ func (g *Generator) Generate(params Params, style string) ([]byte, error) {
 	}
 
 	// Select the appropriate template
-	tmpl, exists := g.templates[style]
+	tmpl, exists := templates[style]
 	if !exists {
 		return nil, fmt.Errorf("unknown badge style: %s", style)
 	}
