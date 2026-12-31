@@ -1,4 +1,4 @@
-# Abacus—A highly scalable and stateless counting API
+# Abacus—A small, fast counting API
 
 > Note: Abacus was designed as a direct replacement/upgrade for [CountAPI](https://countapi.xyz/) as it got taken down
 
@@ -18,7 +18,7 @@ In order to get started, please visit the docs at https://abacus.jsn.cam
 
 1. Install Golang & Redis
 
-2. Run `go mod install` to install the dependencies
+2. Run `go mod download` to install the dependencies
 3. Add a `.env` file to the root of the project (or set the environment variables manually) following the format specified in .env.example
 
 4. Run `air` (if installed) or `go run .` to build and run the API locally.
