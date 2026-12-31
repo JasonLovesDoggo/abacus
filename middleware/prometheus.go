@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -67,23 +68,7 @@ func Prometheus() gin.HandlerFunc {
 	}
 }
 
-// statusClass collapses an HTTP status code into a small bounded class label.
+// statusClass turns 404 into "4xx".
 func statusClass(code int) string {
-	switch {
-	case code >= 500:
-		return "5xx"
-	case code >= 400:
-		return "4xx"
-	case code >= 300:
-		return "3xx"
-	case code >= 200:
-		return "2xx"
-	case code >= 100:
-		return "1xx"
-	default:
-		// gin returns 0 if the handler never wrote a response (rare, but
-		// possible during a panic before Recovery kicks in). Bucket it
-		// distinctly so it's noticed.
-		return "unknown"
-	}
+	return strconv.Itoa(code/100) + "xx"
 }
