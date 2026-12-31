@@ -30,6 +30,11 @@ func Auth(Client *redis.Client) gin.HandlerFunc {
 		}
 
 		adminDBKey := utils.CreateRawAdminKey(c)
+		if adminDBKey == "" { // error is handled in CreateRawAdminKey
+			c.Abort()
+			return
+		}
+
 		adminKey, err := Client.Get(context.Background(), adminDBKey).Result()
 		switch {
 		case errors.Is(err, redis.Nil):

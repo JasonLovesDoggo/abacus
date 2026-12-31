@@ -66,14 +66,18 @@ func convertReserved(c *gin.Context, input string) string {
 
 func CreateRawAdminKey(c *gin.Context) string {
 	namespace, key := GetNamespaceKey(c)
-	namespace = convertReserved(c, namespace)
-	key = convertReserved(c, key)
-	if key == "" || namespace == "" {
+	if namespace == "" || key == "" { // error is handled in GetNamespaceKey
 		return ""
 	}
-	return "A:" + namespace + ":" + key
 
+	dbKey := CreateKey(c, namespace, key, true)
+	if dbKey == "" { // error is handled in CreateKey
+		return ""
+	}
+
+	return CreateAdminKey(dbKey)
 }
+
 func CreateKey(c *gin.Context, namespace, key string, skipValidation bool) string {
 	namespace = convertReserved(c, namespace)
 	if namespace == "" {
@@ -121,6 +125,12 @@ func GetNamespaceKey(c *gin.Context) (string, string) {
 	} else {
 		namespace = c.Param("namespace")
 	}
+
+	if namespace == "" || key == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Namespace and key can't be empty"})
+		return "", ""
+	}
+
 	return namespace, key
 }
 
