@@ -6,28 +6,27 @@ import (
 
 	ratelimit "github.com/JGLTechnologies/gin-rate-limit"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/time/rate"
 )
 
-// memoryStore counts requests per client in this process, which saves a Redis
-// round trip on every request. With several machines, each counts on its own.
+// A client earns this many requests back every second.
+const perSecond = rate.Limit(limit) / window
+
+// memoryStore gives every client a token bucket. It holds up to 30 requests,
+// so a client can send that many at once, and refills at 3 per second.
 //
-// The rules are the ones ratelimit.RedisStore had: a client's hits reset once
-// 10 seconds have passed since its last allowed request.
+// The buckets live in this process, which saves a Redis round trip on every
+// request. With several machines, each counts on its own.
 type memoryStore struct {
 	mu      sync.Mutex
-	clients map[string]client
-}
-
-type client struct {
-	last int64 // when a request was last allowed, in Unix seconds
-	hits uint
+	buckets map[string]*rate.Limiter
 }
 
 func newMemoryStore() *memoryStore {
-	s := &memoryStore{clients: make(map[string]client)}
+	s := &memoryStore{buckets: make(map[string]*rate.Limiter)}
 	go func() {
-		for now := range time.Tick(rate * time.Second) {
-			s.forgetIdle(now.Unix())
+		for now := range time.Tick(window * time.Second) {
+			s.forgetFull(now)
 		}
 	}()
 
@@ -42,34 +41,40 @@ func (s *memoryStore) limit(key string, now time.Time) ratelimit.Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	c, ok := s.clients[key]
-	if !ok || c.last+rate <= now.Unix() {
-		c = client{last: now.Unix()}
+	bucket, ok := s.buckets[key]
+	if !ok {
+		bucket = rate.NewLimiter(perSecond, limit)
+		s.buckets[key] = bucket
 	}
 
-	reset := c.last + rate
-	info := ratelimit.Info{Limit: limit, ResetTime: now.Add(time.Duration(reset-now.Unix()) * time.Second)}
+	allowed := bucket.AllowN(now, 1)
+	left := bucket.TokensAt(now)
 
-	if c.hits >= limit {
-		info.RateLimited = true
-		return info
+	// Reset is when the bucket is full again or, for a client that has to
+	// wait, when it can send its next request.
+	missing := limit - left
+	if !allowed {
+		missing = 1 - left
 	}
+	reset := now.Add(time.Duration(missing / float64(perSecond) * float64(time.Second)))
 
-	c.hits++
-	c.last = now.Unix()
-	s.clients[key] = c
-	info.RemainingHits = limit - c.hits
-
-	return info
+	return ratelimit.Info{
+		Limit:         limit,
+		RateLimited:   !allowed,
+		RemainingHits: uint(left),
+		// The header has whole seconds. Round up, so nobody retries too early.
+		ResetTime: reset.Add(time.Second - 1).Truncate(time.Second),
+	}
 }
 
-func (s *memoryStore) forgetIdle(now int64) {
+// forgetFull drops clients with a full bucket. A new one would be the same.
+func (s *memoryStore) forgetFull(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for key, c := range s.clients {
-		if c.last+rate <= now {
-			delete(s.clients, key)
+	for key, bucket := range s.buckets {
+		if bucket.TokensAt(now) >= limit {
+			delete(s.buckets, key)
 		}
 	}
 }

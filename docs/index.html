@@ -341,8 +341,8 @@
         <li><strong>Scope:</strong> Per IP address</li>
     </ul>
     <p>
-        This means that each unique IP address is allowed to make a maximum of 30 requests every 10 seconds. Exceeding
-        this limit will temporarily block further requests from that IP until your limit is up.
+        Each IP address can make 30 requests at once and earns 3 more every second, up to 30. So a steady 3 requests
+        per second never gets blocked. When you run out, wait for the next one instead of a full 10 seconds.
     </p>
     <p>If you require a higher rate limit for legitimate use cases, please contact me at <a
             href="mailto:abacus@jasoncameron.dev">abacus@jasoncameron.dev</a>.</p>
@@ -351,8 +351,10 @@
 
     <p>The API provides informative headers in responses to help you track your usage:</p>
     <ul>
-        <li><code>RateLimit-Remaining</code>: Number of requests remaining in the current window.</li>
-        <li><code>RateLimit-Reset</code>: Unix timestamp indicating when the rate limit window resets.</li>
+        <li><code>RateLimit-Remaining</code>: Number of requests you can make right now.</li>
+        <li><code>RateLimit-Reset</code>: Unix timestamp of when you have all 30 requests back or, on a
+            <code>429</code>, when you can try again.
+        </li>
         <li><code>RateLimit-Policy</code>: String describing the rate limit policy (e.g., "30;w=10" for 30 requests per 10
             seconds).
         </li>
