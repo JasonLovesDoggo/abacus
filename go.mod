@@ -18,6 +18,7 @@ require (
 	github.com/redis/go-redis/v9 v9.19.0
 	github.com/stretchr/testify v1.11.1
 	golang.org/x/image v0.40.0
+	golang.org/x/time v0.15.0
 )
 
 require (

@@ -12,7 +12,7 @@ import (
 
 var rateLimitPolicy string
 
-const rate = 10
+const window = 10 // seconds
 const limit = 30
 
 func keyFunc(c *gin.Context) string {
@@ -37,8 +37,8 @@ func beforeResponse(c *gin.Context, info ratelimit.Info) {
 }
 
 func RateLimit() gin.HandlerFunc {
-	// This makes it so each ip can only make 30 requests per 10 seconds
-	rateLimitPolicy = strconv.Itoa(limit) + ";w=" + strconv.Itoa(rate) // paragraph 2.1 of the IETF Draft
+	// Each IP can make 30 requests per 10 seconds, see memoryStore.
+	rateLimitPolicy = strconv.Itoa(limit) + ";w=" + strconv.Itoa(window) // paragraph 2.1 of the IETF Draft
 	mw := RateLimiter(newMemoryStore(), &ratelimit.Options{
 		ErrorHandler:   errorHandler,
 		KeyFunc:        keyFunc,
