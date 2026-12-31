@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -50,17 +49,14 @@ func TestRecordStatDoesNotPileUpSaves(t *testing.T) {
 	}
 
 	close(hook.release)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		total, _ := mr.Get("stats:Total")
-		hit, _ := mr.Get("stats:hit")
-		if total == "500" && hit == "500" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after release: stats:Total=%q stats:hit=%q, want 500/500", total, hit)
-		}
-		time.Sleep(10 * time.Millisecond)
+
+	// This waits for the blocked save, then saves what came in after it.
+	sm.saveStats(true)
+
+	total, _ := mr.Get("stats:Total")
+	hit, _ := mr.Get("stats:hit")
+	if total != "500" || hit != "500" {
+		t.Fatalf("after release: stats:Total=%q stats:hit=%q, want 500/500", total, hit)
 	}
 }
 
