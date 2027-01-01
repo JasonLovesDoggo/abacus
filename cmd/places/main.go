@@ -174,9 +174,10 @@ func write(towns *maxminddb.Reader, cities map[string][]city) error {
 	// Many networks share a town, so look each town up once.
 	places := map[uintptr]mmdbtype.DataType{}
 
+	var last netip.Prefix
 	for network := range towns.Networks() {
-		prefix, ok := trim(network.Prefix())
-		if !ok {
+		prefix := trim(network.Prefix())
+		if prefix == last {
 			continue
 		}
 
@@ -207,6 +208,7 @@ func write(towns *maxminddb.Reader, cities map[string][]city) error {
 		if err := out.Insert(netipx.PrefixIPNet(prefix), place); err != nil {
 			return err
 		}
+		last = prefix
 	}
 
 	file, err := os.Create(output)
@@ -225,20 +227,18 @@ func write(towns *maxminddb.Reader, cities map[string][]city) error {
 }
 
 // trim drops detail that only makes the file bigger: blocks smaller than an IPv4
-// /24 or an IPv6 /48 count as the first block inside that range.
-func trim(p netip.Prefix) (netip.Prefix, bool) {
+// /24 or an IPv6 /48 become that whole range, and the first one decides its city.
+func trim(p netip.Prefix) netip.Prefix {
 	smallest := 48
 	if p.Addr().Is4() {
 		smallest = 24
 	}
 
 	if p.Bits() <= smallest {
-		return p, true
+		return p
 	}
 
-	whole := netip.PrefixFrom(p.Addr(), smallest).Masked()
-
-	return whole, whole.Addr() == p.Addr()
+	return netip.PrefixFrom(p.Addr(), smallest).Masked()
 }
 
 // nearest returns nil if there is no city to pick.
