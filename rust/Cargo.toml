@@ -1,0 +1,32 @@
+[package]
+name = "abacus"
+version = "1.6.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+ahash = "0.8"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.3"
+http = "1"
+http-body = "1"
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "http2", "server", "tokio"] }
+itoa = "1"
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false }
+sentry = { version = "0.42", default-features = false, features = ["backtrace", "panic", "ureq", "rustls"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client"] }
+hyper-util = { version = "0.1", features = ["client-legacy"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[profile.release]
+codegen-units = 1
+debug = "line-tables-only"
+lto = "fat"
