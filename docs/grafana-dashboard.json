@@ -2409,8 +2409,8 @@
     {
       "id": 26,
       "type": "geomap",
-      "title": "Where requests come from",
-      "description": "Requests in the selected time range, at the Fly location closest to each visitor. A circle twice as big means twice as many requests. Hover for the number.",
+      "title": "Where visitors are",
+      "description": "Requests in the selected time range, at the big city closest to each visitor. A circle twice as big means twice as many requests. Hover for the city and the number. City data: DB-IP.com and GeoNames.org.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2424,7 +2424,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 1,
+          "decimals": 0,
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -2444,388 +2444,24 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "region"
+              "options": "city"
             },
             "properties": [
               {
                 "id": "displayName",
                 "value": "City"
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "ams": {
-                        "text": "Amsterdam",
-                        "index": 0
-                      },
-                      "arn": {
-                        "text": "Stockholm",
-                        "index": 1
-                      },
-                      "bom": {
-                        "text": "Mumbai",
-                        "index": 2
-                      },
-                      "cdg": {
-                        "text": "Paris",
-                        "index": 3
-                      },
-                      "dfw": {
-                        "text": "Dallas",
-                        "index": 4
-                      },
-                      "ewr": {
-                        "text": "New Jersey",
-                        "index": 5
-                      },
-                      "fra": {
-                        "text": "Frankfurt",
-                        "index": 6
-                      },
-                      "gru": {
-                        "text": "S\u00e3o Paulo",
-                        "index": 7
-                      },
-                      "iad": {
-                        "text": "Virginia",
-                        "index": 8
-                      },
-                      "jnb": {
-                        "text": "Johannesburg",
-                        "index": 9
-                      },
-                      "lax": {
-                        "text": "Los Angeles",
-                        "index": 10
-                      },
-                      "lhr": {
-                        "text": "London",
-                        "index": 11
-                      },
-                      "nrt": {
-                        "text": "Tokyo",
-                        "index": 12
-                      },
-                      "ord": {
-                        "text": "Chicago",
-                        "index": 13
-                      },
-                      "sin": {
-                        "text": "Singapore",
-                        "index": 14
-                      },
-                      "sjc": {
-                        "text": "San Jose",
-                        "index": 15
-                      },
-                      "syd": {
-                        "text": "Sydney",
-                        "index": 16
-                      },
-                      "yyz": {
-                        "text": "Toronto",
-                        "index": 17
-                      }
-                    }
-                  }
-                ]
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "name_on"
+              "options": "country"
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "ams": {
-                        "text": "Amsterdam",
-                        "index": 0
-                      },
-                      "arn": {
-                        "text": "Stockholm",
-                        "index": 1
-                      },
-                      "bom": {
-                        "text": "Mumbai",
-                        "index": 2
-                      },
-                      "cdg": {
-                        "text": "Paris",
-                        "index": 3
-                      },
-                      "dfw": {
-                        "text": "Dallas",
-                        "index": 4
-                      },
-                      "ewr": {
-                        "text": "New Jersey",
-                        "index": 5
-                      },
-                      "fra": {
-                        "text": "Frankfurt",
-                        "index": 6
-                      },
-                      "gru": {
-                        "text": "S\u00e3o Paulo",
-                        "index": 7
-                      },
-                      "iad": {
-                        "text": "Virginia",
-                        "index": 8
-                      },
-                      "jnb": {
-                        "text": "Johannesburg",
-                        "index": 9
-                      },
-                      "lax": {
-                        "text": "Los Angeles",
-                        "index": 10
-                      },
-                      "lhr": {
-                        "text": "London",
-                        "index": 11
-                      },
-                      "nrt": {
-                        "text": "Tokyo",
-                        "index": 12
-                      },
-                      "ord": {
-                        "text": "Chicago",
-                        "index": 13
-                      },
-                      "sin": {
-                        "text": "Singapore",
-                        "index": 14
-                      },
-                      "sjc": {
-                        "text": "San Jose",
-                        "index": 15
-                      },
-                      "syd": {
-                        "text": "Sydney",
-                        "index": 16
-                      },
-                      "yyz": {
-                        "text": "Toronto",
-                        "index": 17
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": true,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "name_left"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "ams": {
-                        "text": "Amsterdam",
-                        "index": 0
-                      },
-                      "arn": {
-                        "text": "Stockholm",
-                        "index": 1
-                      },
-                      "bom": {
-                        "text": "Mumbai",
-                        "index": 2
-                      },
-                      "cdg": {
-                        "text": "Paris",
-                        "index": 3
-                      },
-                      "dfw": {
-                        "text": "Dallas",
-                        "index": 4
-                      },
-                      "ewr": {
-                        "text": "New Jersey",
-                        "index": 5
-                      },
-                      "fra": {
-                        "text": "Frankfurt",
-                        "index": 6
-                      },
-                      "gru": {
-                        "text": "S\u00e3o Paulo",
-                        "index": 7
-                      },
-                      "iad": {
-                        "text": "Virginia",
-                        "index": 8
-                      },
-                      "jnb": {
-                        "text": "Johannesburg",
-                        "index": 9
-                      },
-                      "lax": {
-                        "text": "Los Angeles",
-                        "index": 10
-                      },
-                      "lhr": {
-                        "text": "London",
-                        "index": 11
-                      },
-                      "nrt": {
-                        "text": "Tokyo",
-                        "index": 12
-                      },
-                      "ord": {
-                        "text": "Chicago",
-                        "index": 13
-                      },
-                      "sin": {
-                        "text": "Singapore",
-                        "index": 14
-                      },
-                      "sjc": {
-                        "text": "San Jose",
-                        "index": 15
-                      },
-                      "syd": {
-                        "text": "Sydney",
-                        "index": 16
-                      },
-                      "yyz": {
-                        "text": "Toronto",
-                        "index": 17
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": true,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "name_right"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "ams": {
-                        "text": "Amsterdam",
-                        "index": 0
-                      },
-                      "arn": {
-                        "text": "Stockholm",
-                        "index": 1
-                      },
-                      "bom": {
-                        "text": "Mumbai",
-                        "index": 2
-                      },
-                      "cdg": {
-                        "text": "Paris",
-                        "index": 3
-                      },
-                      "dfw": {
-                        "text": "Dallas",
-                        "index": 4
-                      },
-                      "ewr": {
-                        "text": "New Jersey",
-                        "index": 5
-                      },
-                      "fra": {
-                        "text": "Frankfurt",
-                        "index": 6
-                      },
-                      "gru": {
-                        "text": "S\u00e3o Paulo",
-                        "index": 7
-                      },
-                      "iad": {
-                        "text": "Virginia",
-                        "index": 8
-                      },
-                      "jnb": {
-                        "text": "Johannesburg",
-                        "index": 9
-                      },
-                      "lax": {
-                        "text": "Los Angeles",
-                        "index": 10
-                      },
-                      "lhr": {
-                        "text": "London",
-                        "index": 11
-                      },
-                      "nrt": {
-                        "text": "Tokyo",
-                        "index": 12
-                      },
-                      "ord": {
-                        "text": "Chicago",
-                        "index": 13
-                      },
-                      "sin": {
-                        "text": "Singapore",
-                        "index": 14
-                      },
-                      "sjc": {
-                        "text": "San Jose",
-                        "index": 15
-                      },
-                      "syd": {
-                        "text": "Sydney",
-                        "index": 16
-                      },
-                      "yyz": {
-                        "text": "Toronto",
-                        "index": 17
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": true,
-                  "viz": false
-                }
+                "id": "displayName",
+                "value": "Country"
               }
             ]
           },
@@ -2838,22 +2474,6 @@
               {
                 "id": "displayName",
                 "value": "Requests"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "airport"
-            },
-            "properties": [
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": true,
-                  "viz": false
-                }
               }
             ]
           },
@@ -2876,6 +2496,22 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(lat|lon)$"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": true,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -2886,7 +2522,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(sum by (region) (increase(fly_edge_http_responses_count{app=\"j-abacus\"}[$__range])),\"airport\",\"AMS\",\"region\",\"ams\"),\"airport\",\"ARN\",\"region\",\"arn\"),\"airport\",\"BOM\",\"region\",\"bom\"),\"airport\",\"CDG\",\"region\",\"cdg\"),\"airport\",\"DFW\",\"region\",\"dfw\"),\"airport\",\"EWR\",\"region\",\"ewr\"),\"airport\",\"FRA\",\"region\",\"fra\"),\"airport\",\"GRU\",\"region\",\"gru\"),\"airport\",\"IAD\",\"region\",\"iad\"),\"airport\",\"JNB\",\"region\",\"jnb\"),\"airport\",\"LAX\",\"region\",\"lax\"),\"airport\",\"LHR\",\"region\",\"lhr\"),\"airport\",\"NRT\",\"region\",\"nrt\"),\"airport\",\"ORD\",\"region\",\"ord\"),\"airport\",\"SIN\",\"region\",\"sin\"),\"airport\",\"SJC\",\"region\",\"sjc\"),\"airport\",\"SYD\",\"region\",\"syd\"),\"airport\",\"YYZ\",\"region\",\"yyz\"),\"name_on\",\"$1\",\"region\",\"(sin|nrt|sjc|lax|dfw|ord|gru|syd|jnb|arn|bom)\"),\"name_left\",\"$1\",\"region\",\"(lhr|cdg)\"),\"name_right\",\"$1\",\"region\",\"(ams|fra|yyz|iad)\")",
+          "expr": "sum by (city, country, lat, lon) (increase(abacus_city_requests_total{app=\"j-abacus\"}[$__range])) > 0",
           "format": "table",
           "instant": true,
           "range": false,
@@ -2898,7 +2534,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(sqrt(sum by (region) (increase(fly_edge_http_responses_count{app=\"j-abacus\"}[$__range]))),\"airport\",\"AMS\",\"region\",\"ams\"),\"airport\",\"ARN\",\"region\",\"arn\"),\"airport\",\"BOM\",\"region\",\"bom\"),\"airport\",\"CDG\",\"region\",\"cdg\"),\"airport\",\"DFW\",\"region\",\"dfw\"),\"airport\",\"EWR\",\"region\",\"ewr\"),\"airport\",\"FRA\",\"region\",\"fra\"),\"airport\",\"GRU\",\"region\",\"gru\"),\"airport\",\"IAD\",\"region\",\"iad\"),\"airport\",\"JNB\",\"region\",\"jnb\"),\"airport\",\"LAX\",\"region\",\"lax\"),\"airport\",\"LHR\",\"region\",\"lhr\"),\"airport\",\"NRT\",\"region\",\"nrt\"),\"airport\",\"ORD\",\"region\",\"ord\"),\"airport\",\"SIN\",\"region\",\"sin\"),\"airport\",\"SJC\",\"region\",\"sjc\"),\"airport\",\"SYD\",\"region\",\"syd\"),\"airport\",\"YYZ\",\"region\",\"yyz\"),\"name_on\",\"$1\",\"region\",\"(sin|nrt|sjc|lax|dfw|ord|gru|syd|jnb|arn|bom)\"),\"name_left\",\"$1\",\"region\",\"(lhr|cdg)\"),\"name_right\",\"$1\",\"region\",\"(ams|fra|yyz|iad)\")",
+          "expr": "sqrt(sum by (city, country, lat, lon) (increase(abacus_city_requests_total{app=\"j-abacus\"}[$__range])) > 0)",
           "format": "table",
           "instant": true,
           "range": false,
@@ -2909,6 +2545,22 @@
         {
           "id": "merge",
           "options": {}
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "lat",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "lon",
+                "destinationType": "number"
+              }
+            ]
+          }
         },
         {
           "id": "organize",
@@ -2924,14 +2576,11 @@
       ],
       "options": {
         "view": {
-          "id": "fit",
-          "lat": 0,
-          "lon": 0,
-          "zoom": 5,
-          "allLayers": false,
-          "layer": "Requests",
-          "lastOnly": false,
-          "padding": 12
+          "id": "coords",
+          "lat": 25,
+          "lon": 10,
+          "zoom": 2,
+          "allLayers": true
         },
         "basemap": {
           "type": "xyz",
@@ -2961,21 +2610,12 @@
               "src": "public/maps/countries.geojson",
               "rules": [],
               "style": {
-                "color": {
-                  "fixed": "#6b7280"
-                },
                 "opacity": 0.25,
-                "lineWidth": 1,
                 "rotation": {
                   "fixed": 0,
                   "min": -360,
                   "max": 360,
                   "mode": "mod"
-                },
-                "size": {
-                  "fixed": 5,
-                  "min": 2,
-                  "max": 15
                 },
                 "symbol": {
                   "mode": "fixed",
@@ -2991,25 +2631,31 @@
                   "offsetY": 0,
                   "textAlign": "center",
                   "textBaseline": "middle"
+                },
+                "color": {
+                  "fixed": "#6b7280"
+                },
+                "lineWidth": 1,
+                "size": {
+                  "fixed": 5,
+                  "min": 2,
+                  "max": 15
                 }
               }
             }
           },
           {
-            "name": "Requests",
             "type": "markers",
+            "name": "Requests",
             "tooltip": true,
             "location": {
-              "mode": "lookup",
-              "lookup": "airport",
-              "gazetteer": "public/gazetteer/airports.geojson"
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
             },
             "config": {
               "showLegend": false,
               "style": {
-                "color": {
-                  "fixed": "#338ced"
-                },
                 "opacity": 0.5,
                 "rotation": {
                   "fixed": 0,
@@ -3017,12 +2663,6 @@
                   "max": 360,
                   "mode": "mod"
                 },
-                "size": {
-                  "field": "Value #B",
-                  "fixed": 5,
-                  "min": 2,
-                  "max": 34
-                },
                 "symbol": {
                   "mode": "fixed",
                   "fixed": "img/icons/marker/circle.svg"
@@ -3030,168 +2670,27 @@
                 "symbolAlign": {
                   "horizontal": "center",
                   "vertical": "center"
+                },
+                "textConfig": {
+                  "fontSize": 12,
+                  "offsetX": 0,
+                  "offsetY": 0,
+                  "textAlign": "center",
+                  "textBaseline": "middle"
+                },
+                "color": {
+                  "fixed": "#338ced"
+                },
+                "size": {
+                  "field": "Value #B",
+                  "fixed": 5,
+                  "min": 1,
+                  "max": 26
                 },
                 "text": {
                   "mode": "fixed",
                   "field": "",
                   "fixed": ""
-                },
-                "textConfig": {
-                  "fontSize": 12,
-                  "offsetX": 0,
-                  "offsetY": 0,
-                  "textAlign": "center",
-                  "textBaseline": "middle"
-                }
-              }
-            }
-          },
-          {
-            "name": "Names",
-            "type": "markers",
-            "tooltip": false,
-            "location": {
-              "mode": "lookup",
-              "lookup": "airport",
-              "gazetteer": "public/gazetteer/airports.geojson"
-            },
-            "config": {
-              "showLegend": false,
-              "style": {
-                "color": {
-                  "fixed": "text"
-                },
-                "opacity": 0,
-                "rotation": {
-                  "fixed": 0,
-                  "min": -360,
-                  "max": 360,
-                  "mode": "mod"
-                },
-                "size": {
-                  "fixed": 1,
-                  "min": 1,
-                  "max": 1
-                },
-                "symbol": {
-                  "mode": "fixed",
-                  "fixed": "img/icons/marker/circle.svg"
-                },
-                "symbolAlign": {
-                  "horizontal": "center",
-                  "vertical": "center"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "name_on",
-                  "fixed": ""
-                },
-                "textConfig": {
-                  "fontSize": 12,
-                  "offsetX": 0,
-                  "offsetY": 0,
-                  "textAlign": "center",
-                  "textBaseline": "middle"
-                }
-              }
-            }
-          },
-          {
-            "name": "Names left",
-            "type": "markers",
-            "tooltip": false,
-            "location": {
-              "mode": "lookup",
-              "lookup": "airport",
-              "gazetteer": "public/gazetteer/airports.geojson"
-            },
-            "config": {
-              "showLegend": false,
-              "style": {
-                "color": {
-                  "fixed": "text"
-                },
-                "opacity": 0,
-                "rotation": {
-                  "fixed": 0,
-                  "min": -360,
-                  "max": 360,
-                  "mode": "mod"
-                },
-                "size": {
-                  "fixed": 1,
-                  "min": 1,
-                  "max": 1
-                },
-                "symbol": {
-                  "mode": "fixed",
-                  "fixed": "img/icons/marker/circle.svg"
-                },
-                "symbolAlign": {
-                  "horizontal": "center",
-                  "vertical": "center"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "name_left",
-                  "fixed": ""
-                },
-                "textConfig": {
-                  "fontSize": 12,
-                  "offsetX": -27,
-                  "offsetY": 0,
-                  "textAlign": "end",
-                  "textBaseline": "middle"
-                }
-              }
-            }
-          },
-          {
-            "name": "Names right",
-            "type": "markers",
-            "tooltip": false,
-            "location": {
-              "mode": "lookup",
-              "lookup": "airport",
-              "gazetteer": "public/gazetteer/airports.geojson"
-            },
-            "config": {
-              "showLegend": false,
-              "style": {
-                "color": {
-                  "fixed": "text"
-                },
-                "opacity": 0,
-                "rotation": {
-                  "fixed": 0,
-                  "min": -360,
-                  "max": 360,
-                  "mode": "mod"
-                },
-                "size": {
-                  "fixed": 1,
-                  "min": 1,
-                  "max": 1
-                },
-                "symbol": {
-                  "mode": "fixed",
-                  "fixed": "img/icons/marker/circle.svg"
-                },
-                "symbolAlign": {
-                  "horizontal": "center",
-                  "vertical": "center"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "name_right",
-                  "fixed": ""
-                },
-                "textConfig": {
-                  "fontSize": 12,
-                  "offsetX": 27,
-                  "offsetY": 0,
-                  "textAlign": "start",
-                  "textBaseline": "middle"
                 }
               }
             }
@@ -3202,8 +2701,8 @@
     {
       "id": 27,
       "type": "bargauge",
-      "title": "Requests by city",
-      "description": "Same numbers as the map.",
+      "title": "Requests by country",
+      "description": "Same numbers as the map, top 18 countries.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3459,8 +2958,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_desc(sum by (region) (increase(fly_edge_http_responses_count{app=\"j-abacus\"}[$__range])))",
-          "legendFormat": "{{region}}",
+          "expr": "sort_desc(topk(18, sum by (country) (increase(abacus_city_requests_total{app=\"j-abacus\"}[$__range]))))",
+          "legendFormat": "{{country}}",
           "instant": true,
           "range": false
         }
@@ -3491,7 +2990,7 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Server errors by city",
+      "title": "Server errors by Fly location",
       "description": "5xx answers, including ones from Fly that never reach Abacus.",
       "datasource": {
         "type": "prometheus",
@@ -3791,7 +3290,7 @@
     {
       "id": 29,
       "type": "bargauge",
-      "title": "HTTPS setup slower than 1 s",
+      "title": "HTTPS setup slower than 1 s, by Fly location",
       "description": "Share of new connections in the selected time range. This happens before a request reaches Abacus, so nothing in the code can fix it.",
       "datasource": {
         "type": "prometheus",
