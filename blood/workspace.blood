@@ -1,0 +1,8 @@
+Workspace {
+    toolchain: "0.0.23"
+    members: ["badge", "http", "server"]
+    grants: [
+        Grant { via: ["redis", "tls"], caps: [.Fs] }
+        Grant { via: ["redis", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

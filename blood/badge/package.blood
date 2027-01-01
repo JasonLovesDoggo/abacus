@@ -1,0 +1,1 @@
+Package { name: "badge", caps: [], test_caps: [.Fs, .Stdio, .Env] }
