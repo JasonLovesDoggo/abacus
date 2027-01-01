@@ -2958,7 +2958,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_desc(topk(18, sum by (country) (increase(abacus_city_requests_total{app=\"j-abacus\"}[$__range]))))",
+          "expr": "sort_desc(topk(18, sum by (country) (increase(abacus_city_requests_total{app=\"j-abacus\"}[$__range])) > 0))",
           "legendFormat": "{{country}}",
           "instant": true,
           "range": false
@@ -3721,7 +3721,7 @@
       "id": 32,
       "type": "timeseries",
       "title": "Memory",
-      "description": "Doubles for a moment during a deploy, when two machines run.",
+      "description": "During a deploy two machines run for a moment; this shows the bigger one.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3840,7 +3840,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(process_resident_memory_bytes{app=\"j-abacus\"})",
+          "expr": "max(process_resident_memory_bytes{app=\"j-abacus\"})",
           "legendFormat": "Used by Abacus",
           "instant": false,
           "range": true
@@ -3851,7 +3851,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(go_memstats_heap_inuse_bytes{app=\"j-abacus\"})",
+          "expr": "max(go_memstats_heap_inuse_bytes{app=\"j-abacus\"})",
           "legendFormat": "Live data (Go heap)",
           "instant": false,
           "range": true
