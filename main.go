@@ -324,6 +324,10 @@ func main() {
 	utils.InitPrometheus(ctx, getEnv("METRICS_ADDR", ":9091"), Client)
 	startPprofServer(ctx)
 
+	if err := utils.LoadPlaces("./assets/places.mmdb"); err != nil {
+		log.Printf("Not counting cities: %v", err)
+	}
+
 	r := CreateRouter()
 	// HTTP/1.1 plus HTTP/2 cleartext with prior knowledge (h2c). With
 	// h2_backend = true in fly.toml, Fly's proxy sends requests over a few

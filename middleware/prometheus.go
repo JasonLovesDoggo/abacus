@@ -65,6 +65,8 @@ func Prometheus() gin.HandlerFunc {
 		utils.Prom.HTTPRequestDur.
 			WithLabelValues(c.Request.Method, route, statusClass(c.Writer.Status())).
 			Observe(time.Since(start).Seconds())
+
+		utils.CountCity(c.ClientIP())
 	}
 }
 

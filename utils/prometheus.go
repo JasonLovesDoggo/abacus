@@ -22,6 +22,7 @@ var Prom = struct {
 	redisCmdDuration *prometheus.HistogramVec
 	redisCmdErrors   *prometheus.CounterVec
 	HTTPRequestDur   *prometheus.HistogramVec
+	CityRequests     *prometheus.CounterVec
 }{
 	HTTPRequestDur: prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -59,6 +60,13 @@ var Prom = struct {
 		},
 		[]string{"pool", "cmd"},
 	),
+	CityRequests: prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "abacus_city_requests_total",
+			Help: "Requests by the big city closest to the client.",
+		},
+		[]string{"city", "country", "lat", "lon"}, // about 1,300 cities at most
+	),
 }
 
 func registerSSEDrops(registry *prometheus.Registry) {
@@ -95,6 +103,7 @@ func InitPrometheus(ctx context.Context, addr string, main *redis.Client) {
 		Prom.redisCmdDuration,
 		Prom.redisCmdErrors,
 		Prom.HTTPRequestDur,
+		Prom.CityRequests,
 	)
 
 	// Live-read gauges. GaugeFunc evaluates on every scrape, so we don't need

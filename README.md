@@ -25,6 +25,8 @@ In order to get started, please visit the docs at https://abacus.jsn.cam
 
 5. The API will be running on `http://0.0.0.0:8080` by default.
 
+To count requests by city, run `go run ./cmd/places` once. It downloads [IP Geolocation by DB-IP](https://db-ip.com) and city data from [GeoNames](https://www.geonames.org), both CC BY 4.0. The Docker build does this for you.
+
 ## Todos
 
 - [x] Documentation (https://abacus.jsn.cam)
